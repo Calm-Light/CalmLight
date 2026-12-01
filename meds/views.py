@@ -1,13 +1,14 @@
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.paginator import Paginator
 from django.http import Http404, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from meds import ai
-from meds.forms import TIME_FIELDS, DoseStatusForm, LabelTextForm, MedicationForm
+from meds.forms import TIME_FIELDS, DoseStatusForm, HistoryFilterForm, LabelTextForm, MedicationForm
 from meds.models import AIRequest, DoseLog, Medication
 
 
@@ -65,6 +66,26 @@ def dose_record(request):
     shown_time = dose_time.strftime("%I:%M %p").lstrip("0")  # "8:00 AM"
     messages.success(request, f"Marked {medication.name} ({shown_time}) as {log.get_status_display().lower()}.")
     return redirect("today")
+
+
+@login_required
+def history(request):
+    """Recorded doses (taken / missed), newest first, with optional medication and date filters."""
+    form = HistoryFilterForm(request.GET or None, user=request.user)
+    logs = DoseLog.objects.filter(medication__user=request.user).select_related("medication")
+    if form.is_valid():
+        if form.cleaned_data["medication"]:
+            logs = logs.filter(medication=form.cleaned_data["medication"])
+        if form.cleaned_data["date_from"]:
+            logs = logs.filter(date__gte=form.cleaned_data["date_from"])
+        if form.cleaned_data["date_to"]:
+            logs = logs.filter(date__lte=form.cleaned_data["date_to"])
+    elif form.is_bound:
+        logs = logs.none()  # show the error instead of an unfiltered list
+    page = Paginator(logs.order_by("-date", "-time", "medication__name"), 50).get_page(request.GET.get("page"))
+    query = request.GET.copy()
+    query.pop("page", None)
+    return render(request, "meds/history.html", {"form": form, "page": page, "query": query.urlencode()})
 
 
 def _own_medication(request, pk):

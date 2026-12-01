@@ -102,3 +102,26 @@ class DoseStatusForm(forms.Form):
     date = forms.DateField()  # the day the page was showing
     time = forms.TimeField()
     status = forms.ChoiceField(choices=DoseStatus.choices)
+
+
+class HistoryFilterForm(BootstrapMixin, forms.Form):
+    """Filters on the History page. All optional."""
+
+    medication = forms.ModelChoiceField(
+        queryset=Medication.objects.none(), required=False, empty_label="All medications"
+    )
+    date_from = forms.DateField(label="From", required=False, widget=DateInput())
+    date_to = forms.DateField(label="To", required=False, widget=DateInput())
+
+    def __init__(self, *args, user, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Only the user's own medications, including stopped ones.
+        self.fields["medication"].queryset = user.medications.all()
+        self.fields["medication"].label_from_instance = lambda m: f"{m.name} (stopped)" if m.discontinued_on else m.name
+
+    def clean(self):
+        cleaned = super().clean()
+        start, end = cleaned.get("date_from"), cleaned.get("date_to")
+        if start and end and end < start:
+            self.add_error("date_to", "The end of the range can't be before the start.")
+        return cleaned
