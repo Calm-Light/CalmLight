@@ -1,13 +1,14 @@
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.http import Http404, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from meds import ai
-from meds.forms import TIME_FIELDS, LabelTextForm, MedicationForm
-from meds.models import AIRequest, Medication
+from meds.forms import TIME_FIELDS, DoseStatusForm, LabelTextForm, MedicationForm
+from meds.models import AIRequest, DoseLog, Medication
 
 
 @login_required
@@ -26,14 +27,44 @@ def today(request):
     """Today's schedule: one entry per dose time of each medication the user takes today, earliest first."""
     day = timezone.localdate()
     medications = request.user.medications.scheduled_on(day).prefetch_related("dose_times")
+    logs = {(log.medication_id, log.time): log for log in DoseLog.objects.filter(medication__in=medications, date=day)}
     doses, without_times = [], []
     for med in medications:
         times = list(med.dose_times.all())
         if not times:
             without_times.append(med)  # added before times existed; we don't guess them
-        doses.extend({"time": t.time, "medication": med} for t in times)
+        doses.extend({"time": t.time, "medication": med, "log": logs.get((med.pk, t.time))} for t in times)
     doses.sort(key=lambda d: (d["time"], d["medication"].name))
     return render(request, "meds/today.html", {"day": day, "doses": doses, "without_times": without_times})
+
+
+@login_required
+@require_POST
+def dose_record(request):
+    """Mark one of today's doses as taken or missed. Posting again with the other status corrects it."""
+    form = DoseStatusForm(request.POST)
+    if not form.is_valid():
+        return HttpResponseBadRequest("Invalid dose.")
+    day = timezone.localdate()
+    if form.cleaned_data["date"] != day:
+        # The page was opened on an earlier day (e.g. left open past midnight). Don't record it on the wrong day.
+        messages.warning(request, "That page was from an earlier day, so nothing was saved. Here is today's schedule.")
+        return redirect("today")
+    medication = get_object_or_404(
+        request.user.medications.scheduled_on(day), pk=form.cleaned_data["medication"]
+    )  # only the user's own medications that are scheduled today
+    dose_time = form.cleaned_data["time"]
+    if not medication.dose_times.filter(time=dose_time).exists():
+        raise Http404("No such dose today.")
+    log, _ = DoseLog.objects.update_or_create(
+        medication=medication,
+        date=day,
+        time=dose_time,
+        defaults={"status": form.cleaned_data["status"], "dose": medication.dose},
+    )
+    shown_time = dose_time.strftime("%I:%M %p").lstrip("0")  # "8:00 AM"
+    messages.success(request, f"Marked {medication.name} ({shown_time}) as {log.get_status_display().lower()}.")
+    return redirect("today")
 
 
 def _own_medication(request, pk):

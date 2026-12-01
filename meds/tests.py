@@ -12,7 +12,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from meds import ai
-from meds.models import AIRequest, DoseTime, Medication
+from meds.models import AIRequest, DoseLog, DoseTime, Medication
 
 PASSWORD = "a-long-pass-987"
 VALID = {
@@ -653,3 +653,107 @@ class SeedDoseTimesTests(TestCase):
         DoseTime.objects.filter(medication__user=member).delete()
         call_command("seed", stdout=mock.MagicMock())
         self.assertEqual(DoseTime.objects.filter(medication__user=member).count(), 2 + 1 + 1 + 3)
+
+
+class DoseRecordTests(TestCase):
+    def setUp(self):
+        self.user = make_user("alice@example.com")
+        self.client.login(username="alice@example.com", password=PASSWORD)
+        self.today = timezone.localdate()
+        self.med = self.make_med("metformin", [time(8, 0), time(20, 0)])
+
+    def make_med(self, name, times, user=None, **extra):
+        fields = {"dose_amount": Decimal("500"), "dose_unit": "mg", "times_per_day": len(times),
+                  "start_date": self.today - timedelta(days=3), **extra}
+        med = Medication.objects.create(user=user or self.user, name=name, **fields)
+        med.set_dose_times(times)
+        return med
+
+    def mark(self, status, med=None, at="08:00", day=None, **kwargs):
+        data = {"medication": (med or self.med).pk, "date": (day or self.today).isoformat(), "time": at,
+                "status": status}
+        return self.client.post(reverse("dose_record"), data, **kwargs)
+
+    def test_page_from_an_earlier_day_saves_nothing(self):
+        response = self.mark("taken", day=self.today - timedelta(days=1), follow=True)
+        self.assertRedirects(response, reverse("today"))
+        self.assertContains(response, "That page was from an earlier day, so nothing was saved.")
+        self.assertFalse(DoseLog.objects.exists())
+
+    def test_today_page_posts_its_date(self):
+        self.assertContains(self.client.get(reverse("today")), f'name="date" value="{self.today:%Y-%m-%d}"')
+
+    def test_today_shows_taken_and_missed_buttons_for_each_dose(self):
+        response = self.client.get(reverse("today"))
+        self.assertContains(response, 'value="taken"', count=2)
+        self.assertContains(response, 'value="missed"', count=2)
+
+    def test_mark_taken_records_status_and_time_and_stays_after_refresh(self):
+        response = self.mark("taken", follow=True)
+        self.assertRedirects(response, reverse("today"))
+        self.assertContains(response, "Marked metformin (8:00 AM) as taken.")
+        log = DoseLog.objects.get()
+        self.assertEqual((log.medication, log.date, log.time, log.status), (self.med, self.today, time(8, 0), "taken"))
+        self.assertEqual(log.dose, "500 mg")
+        self.assertIsNotNone(log.recorded_at)
+        dose = self.client.get(reverse("today")).context["doses"][0]
+        self.assertEqual(dose["log"].status, "taken")
+
+    def test_mark_missed(self):
+        self.mark("missed")
+        self.assertEqual(DoseLog.objects.get().status, "missed")
+
+    def test_correcting_updates_the_same_record(self):
+        self.mark("taken")
+        first = DoseLog.objects.get().recorded_at
+        self.mark("missed")
+        log = DoseLog.objects.get()
+        self.assertEqual(log.status, "missed")
+        self.assertGreaterEqual(log.recorded_at, first)
+
+    def test_one_dose_does_not_change_the_other(self):
+        self.mark("taken", at="08:00")
+        self.mark("missed", at="20:00")
+        self.mark("missed", at="08:00")
+        statuses = dict(DoseLog.objects.values_list("time", "status"))
+        self.assertEqual(statuses, {time(8, 0): "missed", time(20, 0): "missed"})
+        self.mark("taken", at="20:00")
+        self.assertEqual(DoseLog.objects.get(time=time(8, 0)).status, "missed")
+
+    def test_record_belongs_to_the_users_medication(self):
+        self.mark("taken")
+        self.assertEqual(DoseLog.objects.get().medication.user, self.user)
+
+    def test_other_users_medication_is_404(self):
+        bobs = self.make_med("warfarin", [time(8, 0)], user=make_user("bob@example.com"))
+        self.assertEqual(self.mark("taken", med=bobs).status_code, 404)
+        self.assertFalse(DoseLog.objects.exists())
+
+    def test_medication_not_scheduled_today_is_404(self):
+        for name, extra in [("stopped", {"discontinued_on": self.today}),
+                            ("future", {"start_date": self.today + timedelta(days=1)}),
+                            ("ended", {"end_date": self.today - timedelta(days=1)})]:
+            with self.subTest(name):
+                med = self.make_med(name, [time(8, 0)], **extra)
+                self.assertEqual(self.mark("taken", med=med).status_code, 404)
+        self.assertFalse(DoseLog.objects.exists())
+
+    def test_time_that_is_not_a_dose_time_is_404(self):
+        self.assertEqual(self.mark("taken", at="09:00").status_code, 404)
+        self.assertFalse(DoseLog.objects.exists())
+
+    def test_invalid_status_is_400(self):
+        self.assertEqual(self.mark("skipped").status_code, 400)
+        self.assertFalse(DoseLog.objects.exists())
+
+    def test_requires_login_and_post(self):
+        self.assertEqual(self.client.get(reverse("dose_record")).status_code, 405)
+        self.client.logout()
+        self.assertEqual(self.mark("taken").status_code, 302)
+        self.assertFalse(DoseLog.objects.exists())
+
+    def test_record_keeps_its_time_when_the_medication_times_change(self):
+        self.mark("taken")
+        self.med.set_dose_times([time(9, 0), time(21, 0)])
+        self.assertEqual(DoseLog.objects.get().time, time(8, 0))
+        self.assertIsNone(self.client.get(reverse("today")).context["doses"][0]["log"])

@@ -9,12 +9,23 @@
 {% if doses %}
 <ol class="list-group mb-3">
   {% for dose in doses %}{% with med=dose.medication %}
-  <li class="list-group-item d-flex gap-3 align-items-start">
+  <li class="list-group-item d-flex flex-wrap gap-3 align-items-start">
     <span class="fw-semibold text-nowrap" style="min-width: 5.5rem">{{ dose.time|time:"g:i A" }}</span>
-    <div>
+    <div class="flex-grow-1">
       <div><span class="fw-semibold">{{ med.name }}</span> · {{ med.dose }}</div>
       <div class="small text-body-secondary">{{ med.get_route_display }}{% if med.meal_timing != "none" %} · {{ med.get_meal_timing_display }}{% endif %}</div>
+      {% if dose.log %}
+      <div class="small mt-1"><span class="badge {% if dose.log.status == 'taken' %}text-bg-success{% else %}text-bg-warning{% endif %}">{{ dose.log.get_status_display }}</span>
+        <span class="text-body-secondary">recorded {{ dose.log.recorded_at|time:"g:i A" }}</span></div>
+      {% endif %}
     </div>
+    <form method="post" action="{% url 'dose_record' %}" class="d-flex gap-2">{% csrf_token %}
+      <input type="hidden" name="medication" value="{{ med.pk }}">
+      <input type="hidden" name="date" value="{{ day|date:'Y-m-d' }}">
+      <input type="hidden" name="time" value="{{ dose.time|time:'H:i' }}">
+      <button class="btn btn-sm {% if dose.log.status == 'taken' %}btn-success{% else %}btn-outline-success{% endif %}" type="submit" name="status" value="taken" aria-pressed="{% if dose.log.status == 'taken' %}true{% else %}false{% endif %}">Taken</button>
+      <button class="btn btn-sm {% if dose.log.status == 'missed' %}btn-warning{% else %}btn-outline-warning{% endif %}" type="submit" name="status" value="missed" aria-pressed="{% if dose.log.status == 'missed' %}true{% else %}false{% endif %}">Missed</button>
+    </form>
   </li>
   {% endwith %}{% endfor %}
 </ol>

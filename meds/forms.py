@@ -2,7 +2,7 @@ from django import forms
 from django.utils import timezone
 
 from accounts.forms import BootstrapMixin
-from meds.models import Medication
+from meds.models import DoseStatus, Medication
 
 
 class DateInput(forms.DateInput):
@@ -93,3 +93,12 @@ class LabelTextForm(BootstrapMixin, forms.Form):
         ),
         help_text="Don't include your name or other personal details.",
     )
+
+
+class DoseStatusForm(forms.Form):
+    """Taken / Missed buttons on the Today page."""
+
+    medication = forms.IntegerField()
+    date = forms.DateField()  # the day the page was showing
+    time = forms.TimeField()
+    status = forms.ChoiceField(choices=DoseStatus.choices)
