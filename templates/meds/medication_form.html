@@ -25,8 +25,23 @@
   {% if ai_filled and ai_check %}
   <div class="alert alert-secondary" role="alert">Please check: {{ ai_check|join:", " }}. The label didn't say, so the form shows the default.</div>
   {% endif %}
+  {% if duplicates %}
+  <div class="alert alert-warning" role="alert">
+    <p class="fw-semibold mb-2">You already take {{ duplicates.0.name }}. Is this a duplicate?</p>
+    <ul class="list-unstyled mb-3">
+      {% for med in duplicates %}
+      <li class="border rounded bg-body p-2 mb-2">{% include "meds/_medication_details.html" %}
+        <a class="small" href="{% url 'medication_edit' med.pk %}" target="_blank" rel="noopener">Open this entry</a></li>
+      {% endfor %}
+    </ul>
+    <div class="d-flex flex-wrap gap-2">
+      <button class="btn btn-warning" type="submit" form="medication-form" name="confirm_duplicate" value="{{ form.cleaned_data.name }}">Add it anyway</button>
+      <a class="btn btn-outline-secondary" href="{% url 'home' %}">Cancel</a>
+    </div>
+  </div>
+  {% endif %}
   {% include "registration/_form_errors.html" %}
-  <form method="post" action="{% if medication %}{% url 'medication_edit' medication.pk %}{% else %}{% url 'medication_add' %}{% endif %}" novalidate>{% csrf_token %}
+  <form id="medication-form" method="post" action="{% if medication %}{% url 'medication_edit' medication.pk %}{% else %}{% url 'medication_add' %}{% endif %}" novalidate>{% csrf_token %}
     {% with field=form.name %}{% include "registration/_field.html" %}{% endwith %}
     <div class="row g-2">
       <div class="col-6">{% with field=form.dose_amount %}{% include "registration/_field.html" %}{% endwith %}</div>

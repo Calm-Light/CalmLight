@@ -108,6 +108,13 @@ def _render_add(request, form, label_form=None, **extra):
 def medication_add(request):
     form = MedicationForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
+        # Warn about a possible duplicate (same name, ignoring case and extra spaces, still being taken).
+        # The user decides: add it anyway or cancel. Nothing is merged or deleted.
+        duplicates = request.user.medications.active().filter(name__iexact=form.cleaned_data["name"])
+        # The confirm button carries the name it was shown for, so changing the name re-checks it.
+        confirmed = request.POST.get("confirm_duplicate", "").casefold() == form.cleaned_data["name"].casefold()
+        if duplicates and not confirmed:
+            return _render_add(request, form, duplicates=duplicates.prefetch_related("dose_times"))
         medication = form.save(commit=False)
         medication.user = request.user
         medication.save()
