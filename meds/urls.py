@@ -4,6 +4,7 @@ from meds import views
 
 urlpatterns = [
     path("", views.home, name="home"),
+    path("today/", views.today, name="today"),
     path("medications/add/", views.medication_add, name="medication_add"),
     path("medications/add/fill/", views.medication_fill, name="medication_fill"),
     path("medications/<int:pk>/edit/", views.medication_edit, name="medication_edit"),

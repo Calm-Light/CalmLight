@@ -12,7 +12,15 @@ class DateInput(forms.DateInput):
         super().__init__(format="%Y-%m-%d", **kwargs)
 
 
+TIME_FIELDS = ["time_1", "time_2", "time_3"]  # one per dose; times_per_day is at most 3
+
+
 class MedicationForm(BootstrapMixin, forms.ModelForm):
+    # The user enters the times (from their prescription or routine); the app never guesses them.
+    time_1 = forms.TimeField(label="Time of dose 1", required=False, widget=forms.TimeInput(attrs={"type": "time"}))
+    time_2 = forms.TimeField(label="Time of dose 2", required=False, widget=forms.TimeInput(attrs={"type": "time"}))
+    time_3 = forms.TimeField(label="Time of dose 3", required=False, widget=forms.TimeInput(attrs={"type": "time"}))
+
     class Meta:
         model = Medication
         fields = [
@@ -37,6 +45,9 @@ class MedicationForm(BootstrapMixin, forms.ModelForm):
         super().__init__(*args, **kwargs)
         if not self.is_bound and not self.instance.pk:
             self.initial.setdefault("start_date", timezone.localdate())
+        if not self.is_bound and self.instance.pk:
+            for name, dose_time in zip(TIME_FIELDS, self.instance.dose_times.all(), strict=False):
+                self.initial.setdefault(name, dose_time.time.strftime("%H:%M"))
         # Required selects start blank so the user must choose; give the blank option a clear label.
         for name, prompt in (("dose_unit", "Choose a unit"), ("times_per_day", "Choose how often")):
             choices = [c for c in self.fields[name].choices if c[0] != ""]
@@ -44,6 +55,28 @@ class MedicationForm(BootstrapMixin, forms.ModelForm):
 
     def clean_name(self):
         return " ".join(self.cleaned_data["name"].split())
+
+    def clean(self):
+        cleaned = super().clean()
+        times_per_day = cleaned.get("times_per_day")
+        if not times_per_day:
+            return cleaned
+        for name in TIME_FIELDS[times_per_day:]:
+            cleaned[name] = None  # ignore times left over from a higher "how often"
+        for name in TIME_FIELDS[:times_per_day]:
+            if cleaned.get(name) is None and name not in self.errors:
+                self.add_error(name, "Enter the time you take this dose.")
+        times = self.dose_times()
+        if len(times) == times_per_day and len(set(times)) < len(times):
+            self.add_error(None, "Each dose needs a different time.")
+        return cleaned
+
+    def dose_times(self):
+        return [self.cleaned_data[n] for n in TIME_FIELDS if self.cleaned_data.get(n) is not None]
+
+    def save_dose_times(self, medication):
+        """Call after the medication itself is saved."""
+        medication.set_dose_times(self.dose_times())
 
 
 class LabelTextForm(BootstrapMixin, forms.Form):

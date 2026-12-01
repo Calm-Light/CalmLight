@@ -48,6 +48,10 @@ class MedicationQuerySet(models.QuerySet):
         today = today or timezone.localdate()
         return self.filter(discontinued_on__isnull=True).filter(Q(end_date__isnull=True) | Q(end_date__gte=today))
 
+    def scheduled_on(self, day):
+        """Medications the user takes on `day`: started by then, not stopped, and not past the end date."""
+        return self.active(day).filter(start_date__lte=day)
+
     def past(self, today=None):
         """Stopped medications and ones whose end date has passed (the user's medication history)."""
         today = today or timezone.localdate()
@@ -114,6 +118,25 @@ class Medication(models.Model):
     @property
     def has_ended(self):
         return self.end_date is not None and self.end_date < timezone.localdate()
+
+    def set_dose_times(self, times):
+        """Replace this medication's times of day with `times` (a list of datetime.time)."""
+        self.dose_times.all().delete()
+        DoseTime.objects.bulk_create(DoseTime(medication=self, time=t) for t in sorted(set(times)))
+
+
+class DoseTime(models.Model):
+    """A time of day the user takes a medication, entered by the user. The app never picks the times."""
+
+    medication = models.ForeignKey(Medication, on_delete=models.CASCADE, related_name="dose_times")
+    time = models.TimeField()
+
+    class Meta:
+        ordering = ["time"]
+        constraints = [models.UniqueConstraint(fields=["medication", "time"], name="dose_time_unique_per_medication")]
+
+    def __str__(self):
+        return f"{self.medication.name} at {self.time:%H:%M}"
 
 
 class AIRequest(models.Model):

@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Today · MedTrack{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h3 m-0">Today <span class="h5 text-body-secondary">{{ day|date:"l, M j" }}</span></h1>
+  <a class="btn btn-outline-primary" href="{% url 'home' %}">My medications</a>
+</div>
+
+{% if doses %}
+<ol class="list-group mb-3">
+  {% for dose in doses %}{% with med=dose.medication %}
+  <li class="list-group-item d-flex gap-3 align-items-start">
+    <span class="fw-semibold text-nowrap" style="min-width: 5.5rem">{{ dose.time|time:"g:i A" }}</span>
+    <div>
+      <div><span class="fw-semibold">{{ med.name }}</span> · {{ med.dose }}</div>
+      <div class="small text-body-secondary">{{ med.get_route_display }}{% if med.meal_timing != "none" %} · {{ med.get_meal_timing_display }}{% endif %}</div>
+    </div>
+  </li>
+  {% endwith %}{% endfor %}
+</ol>
+{% elif not without_times %}
+<div class="text-center text-body-secondary border rounded p-4 mb-3">
+  <p class="mb-2">No medications are scheduled for today.</p>
+  <a href="{% url 'medication_add' %}">Add a medication</a>
+</div>
+{% endif %}
+
+{% if without_times %}
+<div class="alert alert-warning" role="alert">
+  <p class="mb-2">Set the times for these medications to see them in today's schedule:</p>
+  <ul class="mb-0">
+    {% for med in without_times %}
+    <li>{{ med.name }} ({{ med.get_times_per_day_display|lower }}) · <a href="{% url 'medication_edit' med.pk %}">Set times</a></li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<p class="small text-body-secondary mt-4">MedTrack keeps track of what you enter. It does not give medical advice.</p>
+{% endblock %}
