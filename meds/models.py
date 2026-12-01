@@ -159,3 +159,29 @@ class AIRequest(models.Model):
 
         start = timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
         return cls.objects.filter(user=user, created_at__gte=start).count()
+
+
+class DoseStatus(models.TextChoices):
+    TAKEN = "taken", "Taken"
+    MISSED = "missed", "Missed"
+
+
+class DoseLog(models.Model):
+    """What the user recorded for one scheduled dose: taken or missed. No row means not recorded yet."""
+
+    medication = models.ForeignKey(Medication, on_delete=models.CASCADE, related_name="dose_logs")
+    date = models.DateField()
+    # A copy of the scheduled time, so the record stays the same if the user later changes the medication's times.
+    time = models.TimeField()
+    dose = models.CharField(max_length=40, help_text='The dose when it was recorded, e.g. "500 mg".')
+    status = models.CharField(max_length=10, choices=DoseStatus.choices)
+    recorded_at = models.DateTimeField(auto_now=True, help_text="When the user last set the status.")
+
+    class Meta:
+        ordering = ["-date", "-time"]
+        constraints = [
+            models.UniqueConstraint(fields=["medication", "date", "time"], name="dose_log_one_per_scheduled_dose"),
+        ]
+
+    def __str__(self):
+        return f"{self.medication.name} {self.date} {self.time:%H:%M}: {self.status}"

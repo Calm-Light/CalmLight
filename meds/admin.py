@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from meds.models import AIRequest, DoseTime, Medication
+from meds.models import AIRequest, DoseLog, DoseTime, Medication
 
 
 class DoseTimeInline(admin.TabularInline):
@@ -21,3 +21,10 @@ class AIRequestAdmin(admin.ModelAdmin):
     list_display = ("feature", "user", "succeeded", "created_at")
     list_filter = ("feature", "succeeded")
     readonly_fields = ("user", "feature", "succeeded", "created_at")
+
+
+@admin.register(DoseLog)
+class DoseLogAdmin(admin.ModelAdmin):
+    list_display = ("medication", "date", "time", "status", "recorded_at")
+    list_filter = ("status", "date")
+    search_fields = ("medication__name", "medication__user__username")
