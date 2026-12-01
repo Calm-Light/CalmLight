@@ -1,5 +1,5 @@
 import runpy
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from unittest import mock
@@ -12,7 +12,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from meds import ai
-from meds.models import AIRequest, Medication
+from meds.models import AIRequest, DoseTime, Medication
 
 PASSWORD = "a-long-pass-987"
 VALID = {
@@ -24,6 +24,8 @@ VALID = {
     "meal_timing": "with",
     "start_date": "2026-11-01",
     "end_date": "",
+    "time_1": "08:00",
+    "time_2": "20:00",
 }
 
 
@@ -161,6 +163,17 @@ class MedicationSeedTests(TestCase):
         self.assertEqual(member.medications.past().filter(name="amoxicillin").count(), 1)
         self.assertEqual(member.medications.active().filter(name="amoxicillin").count(), 1)
 
+    @mock.patch.dict("os.environ", {"SEED_ADMIN_PASSWORD": "a-pw-123456", "SEED_MEMBER_PASSWORD": "m-pw-123456"})
+    def test_seed_runs_when_member_has_two_medications_with_the_same_name(self):
+        call_command("seed", stdout=mock.MagicMock())
+        member = get_user_model().objects.get(username="member@example.com")
+        for name in ["metformin", "amoxicillin"]:
+            copy = member.medications.filter(name=name).first()
+            copy.pk = None
+            copy.save()  # a tester added the same medication twice
+        call_command("seed", stdout=mock.MagicMock())  # must not raise MultipleObjectsReturned
+        self.assertEqual(member.medications.filter(name="metformin").count(), 2)
+
 
 @override_settings(OPENROUTER_API_KEY="test-key", OPENROUTER_MODEL="test-model")
 class OpenRouterClientTests(SimpleTestCase):
@@ -293,19 +306,19 @@ class SmartAddViewTests(TestCase):
 
     @mock.patch("meds.views.ai.parse_label", return_value=({"name": "metformin"}, ["dose", "unit", "how often"]))
     def test_lists_fields_the_user_must_fill(self, _):
-        self.assertContains(self.fill(), "Please fill in: dose, unit, how often.")
+        self.assertContains(self.fill(), "Please fill in: dose, unit, how often, dose times.")
 
     @mock.patch("meds.views.ai.parse_label",
                 return_value=({"name": "metformin"}, ["dose", "route", "meal instructions"]))
     def test_fields_with_a_default_are_listed_to_check_not_to_fill(self, _):
         response = self.fill()
-        self.assertContains(response, "Please fill in: dose.")
+        self.assertContains(response, "Please fill in: dose, dose times.")
         self.assertContains(response, "Please check: route, meal instructions.")
 
     @mock.patch("meds.views.ai.parse_label", return_value=({"name": "metformin"}, ["route"]))
-    def test_only_route_missing_shows_no_fill_in_warning(self, _):
+    def test_only_route_missing_asks_only_for_dose_times(self, _):
         response = self.fill()
-        self.assertNotContains(response, "Please fill in")
+        self.assertContains(response, "Please fill in: dose times.")  # labels never give clock times
         self.assertContains(response, "Please check: route.")
 
     def test_prompt_explains_route_and_spray_units(self):
@@ -389,7 +402,7 @@ class EditStopDeleteTests(TestCase):
 
     def test_edit_saves_changes(self):
         data = {**VALID, "dose_amount": "1000", "times_per_day": "3", "route": "oral", "meal_timing": "after",
-                "start_date": "2026-10-01", "end_date": "2027-01-31"}
+                "start_date": "2026-10-01", "end_date": "2027-01-31", "time_3": "13:00"}
         response = self.client.post(self.url("medication_edit"), data, follow=True)
         self.assertRedirects(response, reverse("home"))
         self.assertContains(response, "Saved changes to metformin.")
@@ -520,3 +533,123 @@ class EditStopDeleteTests(TestCase):
         response = self.client.get(reverse("home"))
         self.assertContains(response, self.url("medication_edit"))
         self.assertContains(response, self.url("medication_stop"))
+
+
+class DoseTimeFormTests(TestCase):
+    def setUp(self):
+        self.user = make_user("alice@example.com")
+        self.client.login(username="alice@example.com", password=PASSWORD)
+
+    def post(self, **changes):
+        return self.client.post(reverse("medication_add"), {**VALID, **changes})
+
+    def test_add_saves_one_time_per_dose(self):
+        self.post()
+        med = Medication.objects.get()
+        self.assertEqual([t.time for t in med.dose_times.all()], [time(8, 0), time(20, 0)])
+
+    def test_each_dose_needs_a_time(self):
+        response = self.post(time_2="")
+        self.assertContains(response, "Enter the time you take this dose.")
+        self.assertFalse(Medication.objects.exists())
+
+    def test_times_must_differ(self):
+        response = self.post(time_2="08:00")
+        self.assertContains(response, "Each dose needs a different time.")
+        self.assertFalse(Medication.objects.exists())
+
+    def test_extra_times_are_ignored(self):
+        self.post(times_per_day="1", time_2="20:00", time_3="22:00")
+        self.assertEqual([t.time for t in Medication.objects.get().dose_times.all()], [time(8, 0)])
+
+    def test_edit_shows_and_replaces_times(self):
+        self.post()
+        med = Medication.objects.get()
+        url = reverse("medication_edit", args=[med.pk])
+        self.assertContains(self.client.get(url), 'value="20:00"')
+        self.client.post(url, {**VALID, "times_per_day": "1", "time_1": "07:30"})
+        self.assertEqual([t.time for t in med.dose_times.all()], [time(7, 30)])
+
+    def test_invalid_edit_keeps_old_times(self):
+        self.post()
+        med = Medication.objects.get()
+        self.client.post(reverse("medication_edit", args=[med.pk]), {**VALID, "time_1": "", "time_2": "09:00"})
+        self.assertEqual([t.time for t in med.dose_times.all()], [time(8, 0), time(20, 0)])
+
+    def test_list_shows_times(self):
+        self.post()
+        self.assertContains(self.client.get(reverse("home")), "Twice daily at 8:00 AM, 8:00 PM")
+
+
+class TodayScheduleTests(TestCase):
+    def setUp(self):
+        self.user = make_user("alice@example.com")
+        self.client.login(username="alice@example.com", password=PASSWORD)
+        self.today = timezone.localdate()
+
+    def make_med(self, name, times, user=None, **extra):
+        fields = {"dose_amount": Decimal("500"), "dose_unit": "mg", "times_per_day": len(times) or 1,
+                  "start_date": self.today - timedelta(days=3), **extra}
+        med = Medication.objects.create(user=user or self.user, name=name, **fields)
+        med.set_dose_times(times)
+        return med
+
+    def get(self):
+        return self.client.get(reverse("today"))
+
+    def test_requires_login(self):
+        self.client.logout()
+        url = reverse("today")
+        self.assertRedirects(self.client.get(url), f"{reverse('login')}?next={url}")
+
+    def test_each_dose_is_a_separate_entry_in_time_order(self):
+        self.make_med("metformin", [time(20, 0), time(8, 0)])
+        self.make_med("lisinopril", [time(9, 0)])
+        response = self.get()
+        self.assertEqual([(d["time"], d["medication"].name) for d in response.context["doses"]],
+                         [(time(8, 0), "metformin"), (time(9, 0), "lisinopril"), (time(20, 0), "metformin")])
+        self.assertContains(response, "8:00 AM")
+        self.assertContains(response, "500 mg")
+
+    def test_only_medications_taken_today(self):
+        self.make_med("current", [time(8, 0)])
+        self.make_med("future", [time(8, 0)], start_date=self.today + timedelta(days=1))
+        self.make_med("ended", [time(8, 0)], end_date=self.today - timedelta(days=1))
+        self.make_med("stopped", [time(8, 0)], discontinued_on=self.today)
+        self.make_med("ends-today", [time(8, 0)], end_date=self.today)
+        self.make_med("starts-today", [time(8, 0)], start_date=self.today)
+        self.make_med("bobs", [time(8, 0)], user=make_user("bob@example.com"))
+        names = sorted(d["medication"].name for d in self.get().context["doses"])
+        self.assertEqual(names, ["current", "ends-today", "starts-today"])
+
+    def test_empty_message(self):
+        self.assertContains(self.get(), "No medications are scheduled for today.")
+
+    def test_medication_without_times_asks_user_to_set_them(self):
+        med = self.make_med("metformin", [])
+        response = self.get()
+        self.assertEqual(response.context["doses"], [])
+        self.assertContains(response, "Set the times for these medications")
+        self.assertContains(response, reverse("medication_edit", args=[med.pk]))
+        self.assertNotContains(response, "No medications are scheduled for today.")
+
+
+class SeedDoseTimesTests(TestCase):
+    @mock.patch.dict("os.environ", {"SEED_ADMIN_PASSWORD": "a-pw-123456", "SEED_MEMBER_PASSWORD": "m-pw-123456"})
+    def test_seed_sets_demo_times_once_and_keeps_tester_changes(self):
+        call_command("seed", stdout=mock.MagicMock())
+        member = get_user_model().objects.get(username="member@example.com")
+        for med in member.medications.all():
+            self.assertEqual(med.dose_times.count(), med.times_per_day, med.name)
+        lisinopril = member.medications.get(name="lisinopril")
+        lisinopril.set_dose_times([time(21, 0)])  # a tester changed it
+        call_command("seed", stdout=mock.MagicMock())
+        self.assertEqual([t.time for t in lisinopril.dose_times.all()], [time(21, 0)])
+
+    @mock.patch.dict("os.environ", {"SEED_ADMIN_PASSWORD": "a-pw-123456", "SEED_MEMBER_PASSWORD": "m-pw-123456"})
+    def test_seed_adds_times_to_demo_medications_created_before_times_existed(self):
+        call_command("seed", stdout=mock.MagicMock())
+        member = get_user_model().objects.get(username="member@example.com")
+        DoseTime.objects.filter(medication__user=member).delete()
+        call_command("seed", stdout=mock.MagicMock())
+        self.assertEqual(DoseTime.objects.filter(medication__user=member).count(), 2 + 1 + 1 + 3)

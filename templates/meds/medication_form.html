@@ -34,6 +34,15 @@
     </div>
     {% with field=form.route %}{% include "registration/_field.html" %}{% endwith %}
     {% with field=form.times_per_day %}{% include "registration/_field.html" %}{% endwith %}
+    <fieldset class="mb-1" id="dose-times">
+      <legend class="form-label fs-6 mb-1">What time do you take each dose?</legend>
+      <div class="form-text mt-0 mb-2">Use the times from your prescription or your routine, e.g. 08:00 and 20:00 for twice a day. Fill one time per dose.</div>
+      <div class="row g-2">
+        {% for field in form %}{% if field.name in time_fields %}
+        <div class="col-sm-4" data-dose>{% include "registration/_field.html" %}</div>
+        {% endif %}{% endfor %}
+      </div>
+    </fieldset>
     {% with field=form.meal_timing %}{% include "registration/_field.html" %}{% endwith %}
     <div class="row g-2">
       <div class="col-sm-6">{% with field=form.start_date %}{% include "registration/_field.html" %}{% endwith %}</div>
@@ -50,4 +59,17 @@
   <a class="btn btn-sm btn-outline-danger" href="{% url 'medication_delete' medication.pk %}">Delete this medication</a>
   {% endif %}
 </div></div>
+<script>
+  // Show only as many time boxes as doses per day. Without JavaScript all three show and the server checks them.
+  (function () {
+    var often = document.getElementById("id_times_per_day");
+    var boxes = document.querySelectorAll("#dose-times [data-dose]");
+    function update() {
+      var n = parseInt(often.value, 10) || 0;
+      boxes.forEach(function (box, i) { box.hidden = i >= n; });
+    }
+    often.addEventListener("change", update);
+    update();
+  })();
+</script>
 {% endblock %}

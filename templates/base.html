@@ -13,7 +13,9 @@
     <a class="navbar-brand" href="{% url 'home' %}">MedTrack</a>
     <div class="ms-auto d-flex align-items-center gap-2">
       {% if user.is_authenticated %}
-        <span class="navbar-text small">{{ user.username }}</span>
+        <a class="nav-link px-1" href="{% url 'today' %}">Today</a>
+        <a class="nav-link px-1" href="{% url 'home' %}">My medications</a>
+        <span class="navbar-text small d-none d-md-inline">{{ user.username }}</span>
         {% if user.is_staff %}<a class="btn btn-sm btn-outline-secondary" href="{% url 'admin:index' %}">Admin</a>{% endif %}
         <form method="post" action="{% url 'logout' %}" class="m-0">{% csrf_token %}
           <button type="submit" class="btn btn-sm btn-outline-secondary">Log out</button>

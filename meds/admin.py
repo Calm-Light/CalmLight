@@ -1,10 +1,16 @@
 from django.contrib import admin
 
-from meds.models import AIRequest, Medication
+from meds.models import AIRequest, DoseTime, Medication
+
+
+class DoseTimeInline(admin.TabularInline):
+    model = DoseTime
+    extra = 0
 
 
 @admin.register(Medication)
 class MedicationAdmin(admin.ModelAdmin):
+    inlines = [DoseTimeInline]
     list_display = ("name", "dose", "times_per_day", "user", "start_date", "end_date", "discontinued_on")
     list_filter = ("route", "times_per_day")
     search_fields = ("name", "user__username")
