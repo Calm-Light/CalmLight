@@ -886,3 +886,60 @@ class SeedHistoryTests(TestCase):
                                         times_per_day=1, start_date=date(2026, 11, 1))
         response = self.client.get(reverse("medication_delete", args=[med.pk]))
         self.assertContains(response, "and its taken / missed records")
+
+
+class DuplicateWarningTests(TestCase):
+    def setUp(self):
+        self.user = make_user("alice@example.com")
+        self.client.login(username="alice@example.com", password=PASSWORD)
+        self.client.post(reverse("medication_add"), VALID)
+        self.existing = Medication.objects.get()
+
+    def post(self, **changes):
+        return self.client.post(reverse("medication_add"), {**VALID, **changes})
+
+    def test_same_name_shows_warning_and_saves_nothing(self):
+        response = self.post(name="  Metformin  ", dose_amount="850")
+        self.assertContains(response, "You already take metformin. Is this a duplicate?")
+        self.assertEqual(Medication.objects.count(), 1)
+
+    def test_warning_shows_the_existing_entry_and_both_choices(self):
+        response = self.post(dose_amount="850")
+        self.assertContains(response, "500 mg")
+        self.assertContains(response, reverse("medication_edit", args=[self.existing.pk]))
+        self.assertContains(response, 'name="confirm_duplicate" value="metformin"')
+        self.assertContains(response, f'href="{reverse("home")}">Cancel</a>')
+        self.assertContains(response, 'value="850"')  # the form keeps what was typed
+
+    def test_confirm_adds_a_second_entry_and_leaves_the_first_alone(self):
+        response = self.post(dose_amount="850", confirm_duplicate="metformin")
+        self.assertRedirects(response, reverse("home"))
+        self.assertEqual(Medication.objects.count(), 2)
+        self.existing.refresh_from_db()
+        self.assertEqual(self.existing.dose_amount, Decimal("500"))
+
+    def test_confirming_after_changing_the_name_checks_the_new_name(self):
+        self.post(name="lisinopril", times_per_day="1", time_2="")
+        response = self.post(name="Lisinopril", times_per_day="1", time_2="", confirm_duplicate="metformin")
+        self.assertContains(response, "You already take lisinopril. Is this a duplicate?")
+        self.assertEqual(Medication.objects.filter(name__iexact="lisinopril").count(), 1)
+
+    def test_no_warning_for_a_different_name(self):
+        self.assertRedirects(self.post(name="lisinopril"), reverse("home"))
+
+    def test_no_warning_when_the_existing_one_is_stopped_or_ended(self):
+        self.existing.discontinue()
+        self.assertRedirects(self.post(), reverse("home"))
+        Medication.objects.filter(discontinued_on__isnull=True).update(end_date=date(2026, 11, 2))
+        self.assertRedirects(self.post(), reverse("home"))
+
+    def test_no_warning_for_another_users_medication(self):
+        self.client.logout()
+        make_user("bob@example.com")
+        self.client.login(username="bob@example.com", password=PASSWORD)
+        self.assertRedirects(self.post(), reverse("home"))
+
+    def test_invalid_form_shows_field_errors_not_the_warning(self):
+        response = self.post(dose_amount="0")
+        self.assertContains(response, "Dose must be more than 0.")
+        self.assertNotContains(response, "Is this a duplicate?")
