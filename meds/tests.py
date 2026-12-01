@@ -757,3 +757,132 @@ class DoseRecordTests(TestCase):
         self.med.set_dose_times([time(9, 0), time(21, 0)])
         self.assertEqual(DoseLog.objects.get().time, time(8, 0))
         self.assertIsNone(self.client.get(reverse("today")).context["doses"][0]["log"])
+
+
+class HistoryTests(TestCase):
+    def setUp(self):
+        self.user = make_user("alice@example.com")
+        self.client.login(username="alice@example.com", password=PASSWORD)
+        self.today = timezone.localdate()
+        self.metformin = self.make_med("metformin")
+        self.lisinopril = self.make_med("lisinopril", discontinued_on=self.today - timedelta(days=1))
+        self.log(self.metformin, 3, "taken")
+        self.log(self.metformin, 1, "missed")
+        self.log(self.lisinopril, 2, "taken")
+
+    def make_med(self, name, user=None, **extra):
+        fields = {"dose_amount": Decimal("500"), "dose_unit": "mg", "times_per_day": 1,
+                  "start_date": self.today - timedelta(days=30), **extra}
+        return Medication.objects.create(user=user or self.user, name=name, **fields)
+
+    def log(self, med, days_ago, status, at=time(8, 0)):
+        return DoseLog.objects.create(medication=med, date=self.today - timedelta(days=days_ago), time=at,
+                                      status=status, dose=med.dose)
+
+    def rows(self, **params):
+        response = self.client.get(reverse("history"), params)
+        self.assertEqual(response.status_code, 200)
+        return [(log.medication.name, (self.today - log.date).days, log.status) for log in response.context["page"]]
+
+    def test_requires_login(self):
+        self.client.logout()
+        url = reverse("history")
+        self.assertRedirects(self.client.get(url), f"{reverse('login')}?next={url}")
+
+    def test_newest_first_and_includes_stopped_medications(self):
+        self.assertEqual(self.rows(),
+                         [("metformin", 1, "missed"), ("lisinopril", 2, "taken"), ("metformin", 3, "taken")])
+
+    def test_later_time_on_the_same_day_comes_first(self):
+        self.log(self.metformin, 1, "taken", at=time(20, 0))
+        self.assertEqual(self.rows()[:2], [("metformin", 1, "taken"), ("metformin", 1, "missed")])
+
+    def test_shows_date_dose_and_status(self):
+        response = self.client.get(reverse("history"))
+        self.assertContains(response, f"{self.today - timedelta(days=1):%b} {(self.today - timedelta(days=1)).day},")
+        self.assertContains(response, "500 mg")
+        self.assertContains(response, "Missed")
+        self.assertContains(response, "stopped")
+
+    def test_dose_is_the_one_when_recorded(self):
+        self.metformin.dose_amount = Decimal("1000")
+        self.metformin.save()
+        response = self.client.get(reverse("history"), {"medication": self.metformin.pk})
+        self.assertContains(response, '<td class="text-nowrap">500 mg</td>', html=False)
+        self.assertNotContains(response, "1000 mg")  # the filter list shows names only
+
+    def test_filter_by_medication(self):
+        self.assertEqual(self.rows(medication=self.lisinopril.pk), [("lisinopril", 2, "taken")])
+
+    def test_filter_by_date_range(self):
+        start, end = self.today - timedelta(days=2), self.today - timedelta(days=1)
+        self.assertEqual(self.rows(date_from=start.isoformat(), date_to=end.isoformat()),
+                         [("metformin", 1, "missed"), ("lisinopril", 2, "taken")])
+        self.assertEqual(self.rows(date_from=self.today.isoformat()), [])
+
+    def test_end_before_start_shows_error_and_no_rows(self):
+        response = self.client.get(reverse("history"), {"date_from": "2026-11-20", "date_to": "2026-11-10"})
+        self.assertContains(response, "The end of the range can&#x27;t be before the start.")
+        self.assertEqual(list(response.context["page"]), [])
+
+    def test_filter_list_shows_names_and_marks_stopped(self):
+        response = self.client.get(reverse("history"))
+        self.assertContains(response, ">lisinopril (stopped)</option>")
+        self.assertContains(response, ">metformin</option>")
+
+    def test_only_own_records_and_other_users_medication_is_not_a_choice(self):
+        bob = make_user("bob@example.com")
+        warfarin = self.make_med("warfarin", user=bob)
+        self.log(warfarin, 1, "taken")
+        self.assertNotIn("warfarin", [name for name, _, _ in self.rows()])
+        response = self.client.get(reverse("history"), {"medication": warfarin.pk})
+        self.assertContains(response, "Select a valid choice")
+        self.assertEqual(list(response.context["page"]), [])
+
+    def test_empty_state(self):
+        DoseLog.objects.all().delete()
+        self.assertContains(self.client.get(reverse("history")), "No recorded doses")
+
+    def test_pages_of_50(self):
+        for days_ago in range(4, 60):
+            self.log(self.metformin, days_ago, "taken")
+        response = self.client.get(reverse("history"), {"medication": self.metformin.pk})
+        self.assertEqual(len(response.context["page"]), 50)
+        self.assertContains(response, f"medication={self.metformin.pk}&amp;page=2")
+        page2 = self.client.get(reverse("history"), {"medication": self.metformin.pk, "page": 2})
+        self.assertEqual(len(page2.context["page"]), 58 - 50)
+
+
+class SeedHistoryTests(TestCase):
+    @mock.patch.dict("os.environ", {"SEED_ADMIN_PASSWORD": "a-pw-123456", "SEED_MEMBER_PASSWORD": "m-pw-123456"})
+    def test_seed_adds_past_records_once_and_none_for_today(self):
+        call_command("seed", stdout=mock.MagicMock())
+        member = get_user_model().objects.get(username="member@example.com")
+        logs = DoseLog.objects.filter(medication__user=member)
+        count = logs.count()
+        self.assertGreater(count, 0)
+        self.assertFalse(logs.filter(date__gte=timezone.localdate()).exists())
+        self.assertTrue(logs.filter(medication__name="amoxicillin").exists())  # stopped medication in history
+        self.assertTrue(logs.filter(status="missed").exists())
+        amoxicillin = member.medications.get(name="amoxicillin")
+        self.assertFalse(logs.filter(medication=amoxicillin, date__gte=amoxicillin.discontinued_on).exists())
+        call_command("seed", stdout=mock.MagicMock())
+        self.assertEqual(logs.count(), count)
+
+    @mock.patch.dict("os.environ", {"SEED_ADMIN_PASSWORD": "a-pw-123456", "SEED_MEMBER_PASSWORD": "m-pw-123456"})
+    def test_seed_does_not_add_records_to_a_medication_that_has_some(self):
+        call_command("seed", stdout=mock.MagicMock())
+        member = get_user_model().objects.get(username="member@example.com")
+        metformin = member.medications.get(name="metformin")
+        DoseLog.objects.filter(medication=metformin).exclude(date=timezone.localdate() - timedelta(days=1)).delete()
+        kept = list(DoseLog.objects.filter(medication=metformin).values_list("pk", flat=True))
+        call_command("seed", stdout=mock.MagicMock())
+        self.assertEqual(list(DoseLog.objects.filter(medication=metformin).values_list("pk", flat=True)), kept)
+
+    def test_delete_page_says_records_are_deleted_too(self):
+        user = make_user("alice@example.com")
+        self.client.login(username="alice@example.com", password=PASSWORD)
+        med = Medication.objects.create(user=user, name="metformin", dose_amount=Decimal("500"), dose_unit="mg",
+                                        times_per_day=1, start_date=date(2026, 11, 1))
+        response = self.client.get(reverse("medication_delete", args=[med.pk]))
+        self.assertContains(response, "and its taken / missed records")

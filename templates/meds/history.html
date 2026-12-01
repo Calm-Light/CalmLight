@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}History · MedTrack{% endblock %}
+{% block content %}
+<h1 class="h3 mb-3">Medication history</h1>
+
+<form method="get" class="row g-2 align-items-end mb-3" novalidate>
+  <div class="col-12 col-md-4">{% with field=form.medication %}{% include "registration/_field.html" %}{% endwith %}</div>
+  <div class="col-6 col-md-3">{% with field=form.date_from %}{% include "registration/_field.html" %}{% endwith %}</div>
+  <div class="col-6 col-md-3">{% with field=form.date_to %}{% include "registration/_field.html" %}{% endwith %}</div>
+  <div class="col-12 col-md-2 mb-3 d-flex gap-2">
+    <button class="btn btn-primary" type="submit">Filter</button>
+    <a class="btn btn-outline-secondary" href="{% url 'history' %}">Clear</a>
+  </div>
+</form>
+
+{% if page.object_list %}
+<div class="table-responsive">
+<table class="table align-middle">
+  <thead><tr><th scope="col">Date</th><th scope="col">Time</th><th scope="col">Medication</th><th scope="col">Dose</th><th scope="col">Status</th></tr></thead>
+  <tbody>
+  {% for log in page.object_list %}
+    <tr>
+      <td class="text-nowrap">{{ log.date|date:"M j, Y" }}</td>
+      <td class="text-nowrap">{{ log.time|time:"g:i A" }}</td>
+      <td>{{ log.medication.name }}{% if log.medication.discontinued_on %} <span class="badge text-bg-light">stopped</span>{% endif %}</td>
+      <td class="text-nowrap">{{ log.dose }}</td>
+      <td><span class="badge {% if log.status == 'taken' %}text-bg-success{% else %}text-bg-warning{% endif %}">{{ log.get_status_display }}</span></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% if page.has_other_pages %}
+<nav aria-label="History pages" class="d-flex gap-2 align-items-center">
+  {% if page.has_previous %}<a class="btn btn-sm btn-outline-secondary" href="?{% if query %}{{ query }}&amp;{% endif %}page={{ page.previous_page_number }}">Newer</a>{% endif %}
+  <span class="small text-body-secondary">Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+  {% if page.has_next %}<a class="btn btn-sm btn-outline-secondary" href="?{% if query %}{{ query }}&amp;{% endif %}page={{ page.next_page_number }}">Older</a>{% endif %}
+</nav>
+{% endif %}
+{% else %}
+<div class="text-center text-body-secondary border rounded p-4">
+  <p class="mb-2">No recorded doses{% if form.is_bound %} match these filters{% endif %}.</p>
+  <a href="{% url 'today' %}">Go to today's schedule</a>
+</div>
+{% endif %}
+
+<p class="small text-body-secondary mt-4">Only doses you marked as taken or missed are listed. The dose shown is the one when you recorded it.</p>
+{% endblock %}
