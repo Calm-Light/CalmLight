@@ -1,13 +1,15 @@
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.paginator import Paginator
+from django.http import Http404, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from meds import ai
-from meds.forms import TIME_FIELDS, LabelTextForm, MedicationForm
-from meds.models import AIRequest, Medication
+from meds.forms import TIME_FIELDS, DoseStatusForm, HistoryFilterForm, LabelTextForm, MedicationForm
+from meds.models import AIRequest, DoseLog, Medication
 
 
 @login_required
@@ -26,14 +28,64 @@ def today(request):
     """Today's schedule: one entry per dose time of each medication the user takes today, earliest first."""
     day = timezone.localdate()
     medications = request.user.medications.scheduled_on(day).prefetch_related("dose_times")
+    logs = {(log.medication_id, log.time): log for log in DoseLog.objects.filter(medication__in=medications, date=day)}
     doses, without_times = [], []
     for med in medications:
         times = list(med.dose_times.all())
         if not times:
             without_times.append(med)  # added before times existed; we don't guess them
-        doses.extend({"time": t.time, "medication": med} for t in times)
+        doses.extend({"time": t.time, "medication": med, "log": logs.get((med.pk, t.time))} for t in times)
     doses.sort(key=lambda d: (d["time"], d["medication"].name))
     return render(request, "meds/today.html", {"day": day, "doses": doses, "without_times": without_times})
+
+
+@login_required
+@require_POST
+def dose_record(request):
+    """Mark one of today's doses as taken or missed. Posting again with the other status corrects it."""
+    form = DoseStatusForm(request.POST)
+    if not form.is_valid():
+        return HttpResponseBadRequest("Invalid dose.")
+    day = timezone.localdate()
+    if form.cleaned_data["date"] != day:
+        # The page was opened on an earlier day (e.g. left open past midnight). Don't record it on the wrong day.
+        messages.warning(request, "That page was from an earlier day, so nothing was saved. Here is today's schedule.")
+        return redirect("today")
+    medication = get_object_or_404(
+        request.user.medications.scheduled_on(day), pk=form.cleaned_data["medication"]
+    )  # only the user's own medications that are scheduled today
+    dose_time = form.cleaned_data["time"]
+    if not medication.dose_times.filter(time=dose_time).exists():
+        raise Http404("No such dose today.")
+    log, _ = DoseLog.objects.update_or_create(
+        medication=medication,
+        date=day,
+        time=dose_time,
+        defaults={"status": form.cleaned_data["status"], "dose": medication.dose},
+    )
+    shown_time = dose_time.strftime("%I:%M %p").lstrip("0")  # "8:00 AM"
+    messages.success(request, f"Marked {medication.name} ({shown_time}) as {log.get_status_display().lower()}.")
+    return redirect("today")
+
+
+@login_required
+def history(request):
+    """Recorded doses (taken / missed), newest first, with optional medication and date filters."""
+    form = HistoryFilterForm(request.GET or None, user=request.user)
+    logs = DoseLog.objects.filter(medication__user=request.user).select_related("medication")
+    if form.is_valid():
+        if form.cleaned_data["medication"]:
+            logs = logs.filter(medication=form.cleaned_data["medication"])
+        if form.cleaned_data["date_from"]:
+            logs = logs.filter(date__gte=form.cleaned_data["date_from"])
+        if form.cleaned_data["date_to"]:
+            logs = logs.filter(date__lte=form.cleaned_data["date_to"])
+    elif form.is_bound:
+        logs = logs.none()  # show the error instead of an unfiltered list
+    page = Paginator(logs.order_by("-date", "-time", "medication__name"), 50).get_page(request.GET.get("page"))
+    query = request.GET.copy()
+    query.pop("page", None)
+    return render(request, "meds/history.html", {"form": form, "page": page, "query": query.urlencode()})
 
 
 def _own_medication(request, pk):
@@ -56,6 +108,13 @@ def _render_add(request, form, label_form=None, **extra):
 def medication_add(request):
     form = MedicationForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
+        # Warn about a possible duplicate (same name, ignoring case and extra spaces, still being taken).
+        # The user decides: add it anyway or cancel. Nothing is merged or deleted.
+        duplicates = request.user.medications.active().filter(name__iexact=form.cleaned_data["name"])
+        # The confirm button carries the name it was shown for, so changing the name re-checks it.
+        confirmed = request.POST.get("confirm_duplicate", "").casefold() == form.cleaned_data["name"].casefold()
+        if duplicates and not confirmed:
+            return _render_add(request, form, duplicates=duplicates.prefetch_related("dose_times"))
         medication = form.save(commit=False)
         medication.user = request.user
         medication.save()

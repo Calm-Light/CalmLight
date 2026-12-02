@@ -6,7 +6,7 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
-from meds.models import Medication
+from meds.models import DoseLog, Medication
 
 DEMO_USER = "member@example.com"
 
@@ -55,3 +55,28 @@ def seed(stdout):
         if len(times) == med.times_per_day:
             med.set_dose_times(times)
             stdout.write(f"set dose times for demo medication {med.name}")
+
+    _seed_history(user, today)
+
+
+def _seed_history(user, today):
+    """A week of taken / missed records for the History page, including the stopped amoxicillin.
+
+    Only for days before today (so Today's buttons start fresh) and only where the medication was taken that day.
+    Only for demo medications with no records at all, so it runs once per medication and never adds made-up
+    records next to ones a tester recorded.
+    """
+    medications = user.medications.filter(name__in=DEMO_TIMES, dose_logs__isnull=True).prefetch_related("dose_times")
+    for med in medications:
+        for days_ago in range(1, 22):
+            day = today - timedelta(days=days_ago)
+            ended = med.end_date and day > med.end_date
+            if day < med.start_date or ended or (med.discontinued_on and day >= med.discontinued_on):
+                continue
+            if med.discontinued_on is None and days_ago > 7:
+                continue  # current medications: last 7 days only
+            for i, dose_time in enumerate(med.dose_times.all()):
+                status = "missed" if (days_ago + i) % 5 == 0 else "taken"
+                DoseLog.objects.get_or_create(
+                    medication=med, date=day, time=dose_time.time, defaults={"status": status, "dose": med.dose}
+                )

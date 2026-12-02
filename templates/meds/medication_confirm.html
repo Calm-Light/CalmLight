@@ -4,7 +4,7 @@
 <div class="row justify-content-center"><div class="col-md-8 col-lg-6">
   {% if action == "delete" %}
   <h1 class="h3 mb-3">Delete {{ medication.name }}?</h1>
-  <p>This removes {{ medication.name }} {{ medication.dose }} from MedTrack for good. Use this only if you added it by mistake.
+  <p>This removes {{ medication.name }} {{ medication.dose }} and its taken / missed records from MedTrack for good. Use this only if you added it by mistake.
     If you stopped taking it, choose <a href="{% url 'medication_stop' medication.pk %}">Stop taking</a> instead so it stays in your history.</p>
   <form method="post">{% csrf_token %}
     <div class="d-flex gap-2">

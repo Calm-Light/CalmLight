@@ -12,7 +12,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from meds import ai
-from meds.models import AIRequest, DoseTime, Medication
+from meds.models import AIRequest, DoseLog, DoseTime, Medication
 
 PASSWORD = "a-long-pass-987"
 VALID = {
@@ -653,3 +653,293 @@ class SeedDoseTimesTests(TestCase):
         DoseTime.objects.filter(medication__user=member).delete()
         call_command("seed", stdout=mock.MagicMock())
         self.assertEqual(DoseTime.objects.filter(medication__user=member).count(), 2 + 1 + 1 + 3)
+
+
+class DoseRecordTests(TestCase):
+    def setUp(self):
+        self.user = make_user("alice@example.com")
+        self.client.login(username="alice@example.com", password=PASSWORD)
+        self.today = timezone.localdate()
+        self.med = self.make_med("metformin", [time(8, 0), time(20, 0)])
+
+    def make_med(self, name, times, user=None, **extra):
+        fields = {"dose_amount": Decimal("500"), "dose_unit": "mg", "times_per_day": len(times),
+                  "start_date": self.today - timedelta(days=3), **extra}
+        med = Medication.objects.create(user=user or self.user, name=name, **fields)
+        med.set_dose_times(times)
+        return med
+
+    def mark(self, status, med=None, at="08:00", day=None, **kwargs):
+        data = {"medication": (med or self.med).pk, "date": (day or self.today).isoformat(), "time": at,
+                "status": status}
+        return self.client.post(reverse("dose_record"), data, **kwargs)
+
+    def test_page_from_an_earlier_day_saves_nothing(self):
+        response = self.mark("taken", day=self.today - timedelta(days=1), follow=True)
+        self.assertRedirects(response, reverse("today"))
+        self.assertContains(response, "That page was from an earlier day, so nothing was saved.")
+        self.assertFalse(DoseLog.objects.exists())
+
+    def test_today_page_posts_its_date(self):
+        self.assertContains(self.client.get(reverse("today")), f'name="date" value="{self.today:%Y-%m-%d}"')
+
+    def test_today_shows_taken_and_missed_buttons_for_each_dose(self):
+        response = self.client.get(reverse("today"))
+        self.assertContains(response, 'value="taken"', count=2)
+        self.assertContains(response, 'value="missed"', count=2)
+
+    def test_mark_taken_records_status_and_time_and_stays_after_refresh(self):
+        response = self.mark("taken", follow=True)
+        self.assertRedirects(response, reverse("today"))
+        self.assertContains(response, "Marked metformin (8:00 AM) as taken.")
+        log = DoseLog.objects.get()
+        self.assertEqual((log.medication, log.date, log.time, log.status), (self.med, self.today, time(8, 0), "taken"))
+        self.assertEqual(log.dose, "500 mg")
+        self.assertIsNotNone(log.recorded_at)
+        dose = self.client.get(reverse("today")).context["doses"][0]
+        self.assertEqual(dose["log"].status, "taken")
+
+    def test_mark_missed(self):
+        self.mark("missed")
+        self.assertEqual(DoseLog.objects.get().status, "missed")
+
+    def test_correcting_updates_the_same_record(self):
+        self.mark("taken")
+        first = DoseLog.objects.get().recorded_at
+        self.mark("missed")
+        log = DoseLog.objects.get()
+        self.assertEqual(log.status, "missed")
+        self.assertGreaterEqual(log.recorded_at, first)
+
+    def test_one_dose_does_not_change_the_other(self):
+        self.mark("taken", at="08:00")
+        self.mark("missed", at="20:00")
+        self.mark("missed", at="08:00")
+        statuses = dict(DoseLog.objects.values_list("time", "status"))
+        self.assertEqual(statuses, {time(8, 0): "missed", time(20, 0): "missed"})
+        self.mark("taken", at="20:00")
+        self.assertEqual(DoseLog.objects.get(time=time(8, 0)).status, "missed")
+
+    def test_record_belongs_to_the_users_medication(self):
+        self.mark("taken")
+        self.assertEqual(DoseLog.objects.get().medication.user, self.user)
+
+    def test_other_users_medication_is_404(self):
+        bobs = self.make_med("warfarin", [time(8, 0)], user=make_user("bob@example.com"))
+        self.assertEqual(self.mark("taken", med=bobs).status_code, 404)
+        self.assertFalse(DoseLog.objects.exists())
+
+    def test_medication_not_scheduled_today_is_404(self):
+        for name, extra in [("stopped", {"discontinued_on": self.today}),
+                            ("future", {"start_date": self.today + timedelta(days=1)}),
+                            ("ended", {"end_date": self.today - timedelta(days=1)})]:
+            with self.subTest(name):
+                med = self.make_med(name, [time(8, 0)], **extra)
+                self.assertEqual(self.mark("taken", med=med).status_code, 404)
+        self.assertFalse(DoseLog.objects.exists())
+
+    def test_time_that_is_not_a_dose_time_is_404(self):
+        self.assertEqual(self.mark("taken", at="09:00").status_code, 404)
+        self.assertFalse(DoseLog.objects.exists())
+
+    def test_invalid_status_is_400(self):
+        self.assertEqual(self.mark("skipped").status_code, 400)
+        self.assertFalse(DoseLog.objects.exists())
+
+    def test_requires_login_and_post(self):
+        self.assertEqual(self.client.get(reverse("dose_record")).status_code, 405)
+        self.client.logout()
+        self.assertEqual(self.mark("taken").status_code, 302)
+        self.assertFalse(DoseLog.objects.exists())
+
+    def test_record_keeps_its_time_when_the_medication_times_change(self):
+        self.mark("taken")
+        self.med.set_dose_times([time(9, 0), time(21, 0)])
+        self.assertEqual(DoseLog.objects.get().time, time(8, 0))
+        self.assertIsNone(self.client.get(reverse("today")).context["doses"][0]["log"])
+
+
+class HistoryTests(TestCase):
+    def setUp(self):
+        self.user = make_user("alice@example.com")
+        self.client.login(username="alice@example.com", password=PASSWORD)
+        self.today = timezone.localdate()
+        self.metformin = self.make_med("metformin")
+        self.lisinopril = self.make_med("lisinopril", discontinued_on=self.today - timedelta(days=1))
+        self.log(self.metformin, 3, "taken")
+        self.log(self.metformin, 1, "missed")
+        self.log(self.lisinopril, 2, "taken")
+
+    def make_med(self, name, user=None, **extra):
+        fields = {"dose_amount": Decimal("500"), "dose_unit": "mg", "times_per_day": 1,
+                  "start_date": self.today - timedelta(days=30), **extra}
+        return Medication.objects.create(user=user or self.user, name=name, **fields)
+
+    def log(self, med, days_ago, status, at=time(8, 0)):
+        return DoseLog.objects.create(medication=med, date=self.today - timedelta(days=days_ago), time=at,
+                                      status=status, dose=med.dose)
+
+    def rows(self, **params):
+        response = self.client.get(reverse("history"), params)
+        self.assertEqual(response.status_code, 200)
+        return [(log.medication.name, (self.today - log.date).days, log.status) for log in response.context["page"]]
+
+    def test_requires_login(self):
+        self.client.logout()
+        url = reverse("history")
+        self.assertRedirects(self.client.get(url), f"{reverse('login')}?next={url}")
+
+    def test_newest_first_and_includes_stopped_medications(self):
+        self.assertEqual(self.rows(),
+                         [("metformin", 1, "missed"), ("lisinopril", 2, "taken"), ("metformin", 3, "taken")])
+
+    def test_later_time_on_the_same_day_comes_first(self):
+        self.log(self.metformin, 1, "taken", at=time(20, 0))
+        self.assertEqual(self.rows()[:2], [("metformin", 1, "taken"), ("metformin", 1, "missed")])
+
+    def test_shows_date_dose_and_status(self):
+        response = self.client.get(reverse("history"))
+        self.assertContains(response, f"{self.today - timedelta(days=1):%b} {(self.today - timedelta(days=1)).day},")
+        self.assertContains(response, "500 mg")
+        self.assertContains(response, "Missed")
+        self.assertContains(response, "stopped")
+
+    def test_dose_is_the_one_when_recorded(self):
+        self.metformin.dose_amount = Decimal("1000")
+        self.metformin.save()
+        response = self.client.get(reverse("history"), {"medication": self.metformin.pk})
+        self.assertContains(response, '<td class="text-nowrap">500 mg</td>', html=False)
+        self.assertNotContains(response, "1000 mg")  # the filter list shows names only
+
+    def test_filter_by_medication(self):
+        self.assertEqual(self.rows(medication=self.lisinopril.pk), [("lisinopril", 2, "taken")])
+
+    def test_filter_by_date_range(self):
+        start, end = self.today - timedelta(days=2), self.today - timedelta(days=1)
+        self.assertEqual(self.rows(date_from=start.isoformat(), date_to=end.isoformat()),
+                         [("metformin", 1, "missed"), ("lisinopril", 2, "taken")])
+        self.assertEqual(self.rows(date_from=self.today.isoformat()), [])
+
+    def test_end_before_start_shows_error_and_no_rows(self):
+        response = self.client.get(reverse("history"), {"date_from": "2026-11-20", "date_to": "2026-11-10"})
+        self.assertContains(response, "The end of the range can&#x27;t be before the start.")
+        self.assertEqual(list(response.context["page"]), [])
+
+    def test_filter_list_shows_names_and_marks_stopped(self):
+        response = self.client.get(reverse("history"))
+        self.assertContains(response, ">lisinopril (stopped)</option>")
+        self.assertContains(response, ">metformin</option>")
+
+    def test_only_own_records_and_other_users_medication_is_not_a_choice(self):
+        bob = make_user("bob@example.com")
+        warfarin = self.make_med("warfarin", user=bob)
+        self.log(warfarin, 1, "taken")
+        self.assertNotIn("warfarin", [name for name, _, _ in self.rows()])
+        response = self.client.get(reverse("history"), {"medication": warfarin.pk})
+        self.assertContains(response, "Select a valid choice")
+        self.assertEqual(list(response.context["page"]), [])
+
+    def test_empty_state(self):
+        DoseLog.objects.all().delete()
+        self.assertContains(self.client.get(reverse("history")), "No recorded doses")
+
+    def test_pages_of_50(self):
+        for days_ago in range(4, 60):
+            self.log(self.metformin, days_ago, "taken")
+        response = self.client.get(reverse("history"), {"medication": self.metformin.pk})
+        self.assertEqual(len(response.context["page"]), 50)
+        self.assertContains(response, f"medication={self.metformin.pk}&amp;page=2")
+        page2 = self.client.get(reverse("history"), {"medication": self.metformin.pk, "page": 2})
+        self.assertEqual(len(page2.context["page"]), 58 - 50)
+
+
+class SeedHistoryTests(TestCase):
+    @mock.patch.dict("os.environ", {"SEED_ADMIN_PASSWORD": "a-pw-123456", "SEED_MEMBER_PASSWORD": "m-pw-123456"})
+    def test_seed_adds_past_records_once_and_none_for_today(self):
+        call_command("seed", stdout=mock.MagicMock())
+        member = get_user_model().objects.get(username="member@example.com")
+        logs = DoseLog.objects.filter(medication__user=member)
+        count = logs.count()
+        self.assertGreater(count, 0)
+        self.assertFalse(logs.filter(date__gte=timezone.localdate()).exists())
+        self.assertTrue(logs.filter(medication__name="amoxicillin").exists())  # stopped medication in history
+        self.assertTrue(logs.filter(status="missed").exists())
+        amoxicillin = member.medications.get(name="amoxicillin")
+        self.assertFalse(logs.filter(medication=amoxicillin, date__gte=amoxicillin.discontinued_on).exists())
+        call_command("seed", stdout=mock.MagicMock())
+        self.assertEqual(logs.count(), count)
+
+    @mock.patch.dict("os.environ", {"SEED_ADMIN_PASSWORD": "a-pw-123456", "SEED_MEMBER_PASSWORD": "m-pw-123456"})
+    def test_seed_does_not_add_records_to_a_medication_that_has_some(self):
+        call_command("seed", stdout=mock.MagicMock())
+        member = get_user_model().objects.get(username="member@example.com")
+        metformin = member.medications.get(name="metformin")
+        DoseLog.objects.filter(medication=metformin).exclude(date=timezone.localdate() - timedelta(days=1)).delete()
+        kept = list(DoseLog.objects.filter(medication=metformin).values_list("pk", flat=True))
+        call_command("seed", stdout=mock.MagicMock())
+        self.assertEqual(list(DoseLog.objects.filter(medication=metformin).values_list("pk", flat=True)), kept)
+
+    def test_delete_page_says_records_are_deleted_too(self):
+        user = make_user("alice@example.com")
+        self.client.login(username="alice@example.com", password=PASSWORD)
+        med = Medication.objects.create(user=user, name="metformin", dose_amount=Decimal("500"), dose_unit="mg",
+                                        times_per_day=1, start_date=date(2026, 11, 1))
+        response = self.client.get(reverse("medication_delete", args=[med.pk]))
+        self.assertContains(response, "and its taken / missed records")
+
+
+class DuplicateWarningTests(TestCase):
+    def setUp(self):
+        self.user = make_user("alice@example.com")
+        self.client.login(username="alice@example.com", password=PASSWORD)
+        self.client.post(reverse("medication_add"), VALID)
+        self.existing = Medication.objects.get()
+
+    def post(self, **changes):
+        return self.client.post(reverse("medication_add"), {**VALID, **changes})
+
+    def test_same_name_shows_warning_and_saves_nothing(self):
+        response = self.post(name="  Metformin  ", dose_amount="850")
+        self.assertContains(response, "You already take metformin. Is this a duplicate?")
+        self.assertEqual(Medication.objects.count(), 1)
+
+    def test_warning_shows_the_existing_entry_and_both_choices(self):
+        response = self.post(dose_amount="850")
+        self.assertContains(response, "500 mg")
+        self.assertContains(response, reverse("medication_edit", args=[self.existing.pk]))
+        self.assertContains(response, 'name="confirm_duplicate" value="metformin"')
+        self.assertContains(response, f'href="{reverse("home")}">Cancel</a>')
+        self.assertContains(response, 'value="850"')  # the form keeps what was typed
+
+    def test_confirm_adds_a_second_entry_and_leaves_the_first_alone(self):
+        response = self.post(dose_amount="850", confirm_duplicate="metformin")
+        self.assertRedirects(response, reverse("home"))
+        self.assertEqual(Medication.objects.count(), 2)
+        self.existing.refresh_from_db()
+        self.assertEqual(self.existing.dose_amount, Decimal("500"))
+
+    def test_confirming_after_changing_the_name_checks_the_new_name(self):
+        self.post(name="lisinopril", times_per_day="1", time_2="")
+        response = self.post(name="Lisinopril", times_per_day="1", time_2="", confirm_duplicate="metformin")
+        self.assertContains(response, "You already take lisinopril. Is this a duplicate?")
+        self.assertEqual(Medication.objects.filter(name__iexact="lisinopril").count(), 1)
+
+    def test_no_warning_for_a_different_name(self):
+        self.assertRedirects(self.post(name="lisinopril"), reverse("home"))
+
+    def test_no_warning_when_the_existing_one_is_stopped_or_ended(self):
+        self.existing.discontinue()
+        self.assertRedirects(self.post(), reverse("home"))
+        Medication.objects.filter(discontinued_on__isnull=True).update(end_date=date(2026, 11, 2))
+        self.assertRedirects(self.post(), reverse("home"))
+
+    def test_no_warning_for_another_users_medication(self):
+        self.client.logout()
+        make_user("bob@example.com")
+        self.client.login(username="bob@example.com", password=PASSWORD)
+        self.assertRedirects(self.post(), reverse("home"))
+
+    def test_invalid_form_shows_field_errors_not_the_warning(self):
+        response = self.post(dose_amount="0")
+        self.assertContains(response, "Dose must be more than 0.")
+        self.assertNotContains(response, "Is this a duplicate?")
