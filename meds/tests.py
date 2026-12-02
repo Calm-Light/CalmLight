@@ -1,3 +1,4 @@
+import re
 import runpy
 from datetime import date, time, timedelta
 from decimal import Decimal
@@ -621,6 +622,18 @@ class TodayScheduleTests(TestCase):
         self.make_med("bobs", [time(8, 0)], user=make_user("bob@example.com"))
         names = sorted(d["medication"].name for d in self.get().context["doses"])
         self.assertEqual(names, ["current", "ends-today", "starts-today"])
+
+    def test_button_position_depends_on_screen_width_not_text_length(self):
+        # A short row and a long row get the same layout: buttons below on phones, on the right from sm up.
+        self.make_med("lisinopril", [time(9, 0)], dose_amount=Decimal("10"))
+        self.make_med("metformin", [time(8, 0)], meal_timing="with")
+        html = self.get().content.decode()
+        rows = re.findall(r'<li class="(list-group-item[^"]*)"', html)
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertIn("flex-column flex-sm-row", row)
+            self.assertNotIn("flex-wrap", row)
+        self.assertEqual(html.count('class="dose-actions d-flex gap-2 flex-shrink-0"'), 2)
 
     def test_empty_message(self):
         self.assertContains(self.get(), "No medications are scheduled for today.")
