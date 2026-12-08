@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from meds.models import AIRequest, DoseLog, DoseTime, Medication
+from meds.models import AIRequest, DoseLog, DoseTime, Medication, ReminderSettings
 
 
 class DoseTimeInline(admin.TabularInline):
@@ -28,3 +28,9 @@ class DoseLogAdmin(admin.ModelAdmin):
     list_display = ("medication", "date", "time", "status", "recorded_at")
     list_filter = ("status", "date")
     search_fields = ("medication__name", "medication__user__username")
+
+
+@admin.register(ReminderSettings)
+class ReminderSettingsAdmin(admin.ModelAdmin):
+    list_display = ("user", "enabled", "updated_at")
+    list_filter = ("enabled",)

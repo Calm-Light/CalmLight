@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Reminders · MedTrack{% endblock %}
+{% block content %}
+<div class="row justify-content-center"><div class="col-md-8 col-lg-6">
+  <h1 class="h3 mb-2">Reminders</h1>
+  <p class="text-body-secondary">While MedTrack is open in your browser, a reminder pops up when it is time for a dose and stays until you record the dose as taken or missed, or dismiss it. MedTrack does not send emails or phone notifications.</p>
+
+  <form method="post" novalidate>{% csrf_token %}
+    <div class="form-check form-switch mb-4">
+      {{ form.enabled }}
+      <label class="form-check-label" for="{{ form.enabled.id_for_label }}">{{ form.enabled.label }}</label>
+    </div>
+
+    {% with fields=form.dose_fields %}
+    {% if fields %}
+    <fieldset>
+      <legend class="h6">When should we remind you about each dose?</legend>
+      {% for field in fields %}{% include "registration/_field.html" %}{% endfor %}
+    </fieldset>
+    {% else %}
+    <p class="border rounded p-3 text-body-secondary">You have no dose times yet. <a href="{% url 'medication_add' %}">Add a medication</a> with the times you take it.</p>
+    {% endif %}
+    {% endwith %}
+
+    <div class="d-flex gap-2">
+      <button class="btn btn-primary" type="submit">Save</button>
+      <a class="btn btn-outline-secondary" href="{% url 'today' %}">Back to Today</a>
+    </div>
+  </form>
+</div></div>
+{% endblock %}

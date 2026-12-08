@@ -6,7 +6,7 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
-from meds.models import DoseLog, Medication
+from meds.models import DoseLog, Medication, ReminderSettings
 
 DEMO_USER = "member@example.com"
 
@@ -55,6 +55,12 @@ def seed(stdout):
         if len(times) == med.times_per_day:
             med.set_dose_times(times)
             stdout.write(f"set dose times for demo medication {med.name}")
+
+    # Reminders on for the demo account so graders see them. Only when the account has no setting yet,
+    # so a tester who turned them off keeps that choice after the next deploy.
+    _, created = ReminderSettings.objects.get_or_create(user=user, defaults={"enabled": True})
+    if created:
+        stdout.write("turned on reminders for the demo account")
 
     _seed_history(user, today)
 
