@@ -1,6 +1,6 @@
 import re
 import runpy
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from unittest import mock
@@ -13,7 +13,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from meds import ai
-from meds.models import AIRequest, DoseLog, DoseTime, Medication
+from meds.models import AIRequest, DoseLog, DoseTime, Medication, ReminderSettings
+from meds.reminders import due_reminders
 
 PASSWORD = "a-long-pass-987"
 VALID = {
@@ -956,3 +957,224 @@ class DuplicateWarningTests(TestCase):
         response = self.post(dose_amount="0")
         self.assertContains(response, "Dose must be more than 0.")
         self.assertNotContains(response, "Is this a duplicate?")
+
+
+DAY = date(2026, 12, 8)
+
+
+def at(hour, minute=0, day=DAY):
+    """An aware datetime in the app's time zone (America/New_York)."""
+    return timezone.make_aware(datetime.combine(day, time(hour, minute)))
+
+
+class ReminderTests(TestCase):
+    def setUp(self):
+        self.user = make_user("alice@example.com")
+        self.client.login(username="alice@example.com", password=PASSWORD)
+
+    def make_med(self, name, times, user=None, **extra):
+        fields = {"dose_amount": Decimal("500"), "dose_unit": "mg", "times_per_day": len(times),
+                  "start_date": DAY - timedelta(days=3), **extra}
+        med = Medication.objects.create(user=user or self.user, name=name, **fields)
+        med.set_dose_times(times)
+        return med
+
+    def turn_on(self, user=None):
+        ReminderSettings.objects.update_or_create(user=user or self.user, defaults={"enabled": True})
+
+    def due(self, now, user=None):
+        return [(r["name"], r["time"]) for r in due_reminders(user or self.user, now)]
+
+    # --- which doses remind, and when ---
+
+    def test_off_by_default_and_off_means_no_reminders(self):
+        self.make_med("metformin", [time(8, 0)])
+        self.assertFalse(ReminderSettings.is_enabled(self.user))
+        self.assertEqual(self.due(at(12)), [])
+        ReminderSettings.objects.create(user=self.user, enabled=False)
+        self.assertEqual(self.due(at(12)), [])
+
+    def test_reminder_appears_at_the_reminder_time_not_before(self):
+        self.turn_on()
+        self.make_med("metformin", [time(8, 0)])
+        self.assertEqual(self.due(at(7, 59)), [])
+        self.assertEqual(self.due(at(8, 0)), [("metformin", "8:00 AM")])
+
+    def test_reminder_time_before_the_dose(self):
+        self.turn_on()
+        med = self.make_med("metformin", [time(8, 0)])
+        med.dose_times.update(remind_minutes_before=15)
+        self.assertEqual(self.due(at(7, 44)), [])
+        self.assertEqual(self.due(at(7, 45)), [("metformin", "8:00 AM")])
+
+    def test_each_dose_time_has_its_own_reminder_time(self):
+        self.turn_on()
+        med = self.make_med("metformin", [time(8, 0), time(20, 0)])
+        med.dose_times.filter(time=time(20, 0)).update(remind_minutes_before=60)
+        self.assertEqual(self.due(at(18, 59)), [("metformin", "8:00 AM")])
+        self.assertEqual(self.due(at(19, 0)), [("metformin", "8:00 AM"), ("metformin", "8:00 PM")])
+
+    def test_reminder_names_the_medication_and_dose(self):
+        self.turn_on()
+        self.make_med("fluticasone", [time(8, 0)], dose_amount=Decimal("2"), dose_unit="puff")
+        (reminder,) = due_reminders(self.user, at(9))
+        self.assertEqual(reminder["name"], "fluticasone")
+        self.assertEqual(reminder["dose"], "2 puff(s)")
+        self.assertEqual(reminder["key"], f"2026-12-08|{Medication.objects.get().pk}|08:00")
+
+    def test_recorded_doses_stop_reminding(self):
+        self.turn_on()
+        med = self.make_med("metformin", [time(8, 0), time(9, 0)])
+        DoseLog.objects.create(medication=med, date=DAY, time=time(8, 0), dose="500 mg", status="taken")
+        DoseLog.objects.create(medication=med, date=DAY - timedelta(days=1), time=time(9, 0), dose="500 mg",
+                               status="missed")  # yesterday's record doesn't count for today
+        self.assertEqual(self.due(at(10)), [("metformin", "9:00 AM")])
+
+    def test_no_reminders_for_stopped_ended_or_not_started_medications(self):
+        self.turn_on()
+        self.make_med("current", [time(8, 0)])
+        self.make_med("stopped", [time(8, 0)], discontinued_on=DAY)
+        self.make_med("ended", [time(8, 0)], end_date=DAY - timedelta(days=1))
+        self.make_med("future", [time(8, 0)], start_date=DAY + timedelta(days=1))
+        self.assertEqual(self.due(at(9)), [("current", "8:00 AM")])
+
+    def test_only_your_own_medications(self):
+        bob = make_user("bob@example.com")
+        self.turn_on()
+        self.turn_on(bob)
+        self.make_med("mine", [time(8, 0)])
+        self.make_med("bobs", [time(8, 0)], user=bob)
+        self.assertEqual(self.due(at(9)), [("mine", "8:00 AM")])
+
+    def test_earliest_dose_first(self):
+        self.turn_on()
+        self.make_med("zinc", [time(7, 0)])
+        self.make_med("aspirin", [time(9, 0)])
+        self.make_med("metformin", [time(7, 0)])
+        self.assertEqual(self.due(at(10)), [("metformin", "7:00 AM"), ("zinc", "7:00 AM"), ("aspirin", "9:00 AM")])
+
+    def test_reminder_before_midnight_dose_stays_on_the_same_day(self):
+        dose_time = DoseTime(time=time(0, 30), remind_minutes_before=60)
+        self.assertEqual(dose_time.remind_at(DAY), datetime(2026, 12, 8, 0, 0))
+
+    def test_editing_a_medication_keeps_each_doses_reminder(self):
+        med = self.make_med("metformin", [time(8, 0), time(20, 0)])
+        med.dose_times.filter(time=time(8, 0)).update(remind_minutes_before=15)
+        med.dose_times.filter(time=time(20, 0)).update(remind_minutes_before=30)
+        med.set_dose_times([time(8, 0), time(21, 0)])  # one time moved
+        self.assertEqual([(t.time, t.remind_minutes_before) for t in med.dose_times.all()],
+                         [(time(8, 0), 15), (time(21, 0), 30)])
+        med.set_dose_times([time(8, 30), time(21, 0), time(13, 0)])  # one moved, one added
+        self.assertEqual([(t.time, t.remind_minutes_before) for t in med.dose_times.all()],
+                         [(time(8, 30), 15), (time(13, 0), 0), (time(21, 0), 30)])
+        med.set_dose_times([time(21, 0)])  # fewer doses
+        self.assertEqual([(t.time, t.remind_minutes_before) for t in med.dose_times.all()], [(time(21, 0), 30)])
+
+    def test_editing_through_the_form_keeps_the_reminder(self):
+        med = self.make_med("metformin", [time(8, 0), time(20, 0)])
+        med.dose_times.update(remind_minutes_before=10)
+        data = {**VALID, "start_date": f"{DAY - timedelta(days=3):%Y-%m-%d}", "time_1": "08:30", "time_2": "20:00"}
+        self.assertRedirects(self.client.post(reverse("medication_edit", args=[med.pk]), data), reverse("home"))
+        self.assertEqual([(t.time, t.remind_minutes_before) for t in med.dose_times.all()],
+                         [(time(8, 30), 10), (time(20, 0), 10)])
+
+    # --- the JSON the pop-ups read ---
+
+    def test_due_endpoint(self):
+        self.turn_on()
+        self.make_med("metformin", [time(8, 0)])
+        with mock.patch("django.utils.timezone.now", return_value=at(9)):
+            data = self.client.get(reverse("reminders_due")).json()
+        self.assertTrue(data["enabled"])
+        self.assertEqual([(r["name"], r["dose"], r["time"]) for r in data["reminders"]],
+                         [("metformin", "500 mg", "8:00 AM")])
+
+    def test_due_endpoint_when_off(self):
+        self.make_med("metformin", [time(8, 0)])
+        with mock.patch("django.utils.timezone.now", return_value=at(9)):
+            self.assertEqual(self.client.get(reverse("reminders_due")).json(), {"enabled": False, "reminders": []})
+
+    def test_due_endpoint_requires_login(self):
+        self.client.logout()
+        self.assertEqual(self.client.get(reverse("reminders_due")).status_code, 302)
+
+    # --- settings page ---
+
+    def test_settings_page_requires_login(self):
+        self.client.logout()
+        url = reverse("reminder_settings")
+        self.assertRedirects(self.client.get(url), f"{reverse('login')}?next={url}")
+
+    def test_settings_page_lists_each_dose_time_of_current_medications(self):
+        self.make_med("metformin", [time(8, 0), time(20, 0)])
+        self.make_med("stopped", [time(9, 0)], discontinued_on=DAY)
+        self.make_med("bobs", [time(10, 0)], user=make_user("bob@example.com"))
+        response = self.client.get(reverse("reminder_settings"))
+        self.assertContains(response, "metformin · 500 mg at 8:00 AM")
+        self.assertContains(response, "metformin · 500 mg at 8:00 PM")
+        self.assertNotContains(response, "stopped")
+        self.assertNotContains(response, "bobs")
+
+    def test_turn_on_and_choose_reminder_times(self):
+        med = self.make_med("metformin", [time(8, 0), time(20, 0)])
+        morning, evening = med.dose_times.all()
+        response = self.client.post(
+            reverse("reminder_settings"),
+            {"enabled": "on", f"dose_{morning.pk}": "15", f"dose_{evening.pk}": "60"},
+            follow=True,
+        )
+        self.assertContains(response, "Saved. Reminders are on.")
+        self.assertTrue(ReminderSettings.is_enabled(self.user))
+        self.assertEqual([t.remind_minutes_before for t in med.dose_times.all()], [15, 60])
+
+    def test_turn_off(self):
+        self.turn_on()
+        self.make_med("metformin", [time(8, 0)])
+        dose_time = DoseTime.objects.get()
+        self.client.post(reverse("reminder_settings"), {f"dose_{dose_time.pk}": "0"})  # unchecked box: not sent
+        self.assertFalse(ReminderSettings.is_enabled(self.user))
+        self.assertEqual(self.due(at(9)), [])
+
+    def test_only_allowed_reminder_times(self):
+        self.make_med("metformin", [time(8, 0)])
+        dose_time = DoseTime.objects.get()
+        response = self.client.post(reverse("reminder_settings"), {"enabled": "on", f"dose_{dose_time.pk}": "7"})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "is-invalid")
+        self.assertFalse(ReminderSettings.objects.exists())
+        dose_time.refresh_from_db()
+        self.assertEqual(dose_time.remind_minutes_before, 0)
+
+    def test_cannot_change_someone_elses_dose_time(self):
+        bob = make_user("bob@example.com")
+        bobs = self.make_med("bobs", [time(8, 0)], user=bob)
+        bobs_time = bobs.dose_times.get()
+        self.client.post(reverse("reminder_settings"), {"enabled": "on", f"dose_{bobs_time.pk}": "60"})
+        bobs_time.refresh_from_db()
+        self.assertEqual(bobs_time.remind_minutes_before, 0)
+        self.assertFalse(ReminderSettings.is_enabled(bob))
+
+    def test_setting_is_kept_after_logging_out_and_in(self):
+        self.client.post(reverse("reminder_settings"), {"enabled": "on"})
+        self.client.logout()
+        self.client.login(username="alice@example.com", password=PASSWORD)
+        response = self.client.get(reverse("reminder_settings"))
+        self.assertContains(response, 'checked')
+        self.assertContains(self.client.get(reverse("today")), "Reminders: on")
+
+    # --- pages ---
+
+    def test_pages_load_the_reminder_poller_only_when_logged_in(self):
+        self.assertContains(self.client.get(reverse("home")), reverse("reminders_due"))
+        self.client.logout()
+        self.assertNotContains(self.client.get(reverse("login")), reverse("reminders_due"))
+        self.assertNotContains(self.client.get(f"/{settings.ABTEST_HASH}/"), reverse("reminders_due"))
+
+    @mock.patch.dict("os.environ", {"SEED_ADMIN_PASSWORD": "a-pw-123456", "SEED_MEMBER_PASSWORD": "m-pw-123456"})
+    def test_seed_turns_reminders_on_for_the_demo_account_once(self):
+        call_command("seed", stdout=mock.MagicMock())
+        member = get_user_model().objects.get(username="member@example.com")
+        self.assertTrue(ReminderSettings.is_enabled(member))
+        ReminderSettings.objects.filter(user=member).update(enabled=False)  # a tester turned them off
+        call_command("seed", stdout=mock.MagicMock())
+        self.assertFalse(ReminderSettings.is_enabled(member))

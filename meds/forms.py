@@ -2,7 +2,7 @@ from django import forms
 from django.utils import timezone
 
 from accounts.forms import BootstrapMixin
-from meds.models import DoseStatus, Medication
+from meds.models import DoseStatus, Medication, ReminderOffset
 
 
 class DateInput(forms.DateInput):
@@ -125,3 +125,33 @@ class HistoryFilterForm(BootstrapMixin, forms.Form):
         if start and end and end < start:
             self.add_error("date_to", "The end of the range can't be before the start.")
         return cleaned
+
+
+class ReminderForm(BootstrapMixin, forms.Form):
+    """Turn reminders on or off, and choose when to be reminded for each dose time."""
+
+    enabled = forms.BooleanField(label="Show reminders while MedTrack is open", required=False)
+
+    def __init__(self, *args, dose_times, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.dose_times = list(dose_times)
+        for dose_time in self.dose_times:
+            med = dose_time.medication
+            clock = dose_time.time.strftime("%I:%M %p").lstrip("0")  # "8:00 AM"
+            field = forms.TypedChoiceField(
+                label=f"{med.name} · {med.dose} at {clock}",
+                choices=ReminderOffset.choices,
+                coerce=int,
+                initial=dose_time.remind_minutes_before,
+            )
+            field.widget.attrs["class"] = "form-select"
+            self.fields[self.field_name(dose_time)] = field
+        self.fields["enabled"].widget.attrs["class"] = "form-check-input"
+        self.fields["enabled"].widget.attrs["role"] = "switch"
+
+    @staticmethod
+    def field_name(dose_time):
+        return f"dose_{dose_time.pk}"
+
+    def dose_fields(self):
+        return [self[self.field_name(dose_time)] for dose_time in self.dose_times]

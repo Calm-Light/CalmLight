@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from django.conf import settings
@@ -120,9 +121,31 @@ class Medication(models.Model):
         return self.end_date is not None and self.end_date < timezone.localdate()
 
     def set_dose_times(self, times):
-        """Replace this medication's times of day with `times` (a list of datetime.time)."""
-        self.dose_times.all().delete()
-        DoseTime.objects.bulk_create(DoseTime(medication=self, time=t) for t in sorted(set(times)))
+        """Make this medication's times of day exactly `times` (a list of datetime.time).
+
+        Rows are kept and moved rather than deleted, so a dose's reminder setting survives an edit: times that
+        stay keep their row, and changed times take over the old rows in order (8:00 -> 8:30 keeps 8:00's
+        reminder). Only extra rows are deleted, and only extra times get a new row.
+        """
+        times = set(times)
+        old_rows = list(self.dose_times.exclude(time__in=times).order_by("time"))
+        new_times = sorted(times - set(self.dose_times.values_list("time", flat=True)))
+        for row, new_time in zip(old_rows, new_times, strict=False):
+            row.time = new_time
+            row.save(update_fields=["time"])
+        DoseTime.objects.filter(pk__in=[row.pk for row in old_rows[len(new_times):]]).delete()
+        DoseTime.objects.bulk_create(DoseTime(medication=self, time=t) for t in new_times[len(old_rows):])
+
+
+class ReminderOffset(models.IntegerChoices):
+    """When to show the reminder for a dose, in minutes before the dose time."""
+
+    AT_TIME = 0, "At the dose time"
+    MIN_5 = 5, "5 minutes before"
+    MIN_10 = 10, "10 minutes before"
+    MIN_15 = 15, "15 minutes before"
+    MIN_30 = 30, "30 minutes before"
+    MIN_60 = 60, "1 hour before"
 
 
 class DoseTime(models.Model):
@@ -130,6 +153,9 @@ class DoseTime(models.Model):
 
     medication = models.ForeignKey(Medication, on_delete=models.CASCADE, related_name="dose_times")
     time = models.TimeField()
+    remind_minutes_before = models.PositiveSmallIntegerField(
+        "Remind me", choices=ReminderOffset.choices, default=ReminderOffset.AT_TIME
+    )
 
     class Meta:
         ordering = ["time"]
@@ -137,6 +163,32 @@ class DoseTime(models.Model):
 
     def __str__(self):
         return f"{self.medication.name} at {self.time:%H:%M}"
+
+    def remind_at(self, day):
+        """When the reminder for this dose on `day` is due (local time, no time zone).
+
+        A dose just after midnight with a reminder "1 hour before" is reminded at midnight, not on the day before.
+        """
+        dose_at = datetime.combine(day, self.time)
+        return max(dose_at - timedelta(minutes=self.remind_minutes_before), datetime.combine(day, datetime.min.time()))
+
+
+class ReminderSettings(models.Model):
+    """Whether the user wants in-app reminders. Off until the user turns it on."""
+
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="reminder_settings")
+    enabled = models.BooleanField("Show reminders while MedTrack is open", default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name_plural = "reminder settings"
+
+    def __str__(self):
+        return f"Reminders for {self.user}: {'on' if self.enabled else 'off'}"
+
+    @classmethod
+    def is_enabled(cls, user):
+        return cls.objects.filter(user=user, enabled=True).exists()
 
 
 class AIRequest(models.Model):

@@ -2,14 +2,16 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
-from django.http import Http404, HttpResponseBadRequest
+from django.db import transaction
+from django.http import Http404, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from meds import ai
-from meds.forms import TIME_FIELDS, DoseStatusForm, HistoryFilterForm, LabelTextForm, MedicationForm
-from meds.models import AIRequest, DoseLog, Medication
+from meds.forms import TIME_FIELDS, DoseStatusForm, HistoryFilterForm, LabelTextForm, MedicationForm, ReminderForm
+from meds.models import AIRequest, DoseLog, DoseTime, Medication, ReminderSettings
+from meds.reminders import due_reminders
 
 
 @login_required
@@ -36,7 +38,13 @@ def today(request):
             without_times.append(med)  # added before times existed; we don't guess them
         doses.extend({"time": t.time, "medication": med, "log": logs.get((med.pk, t.time))} for t in times)
     doses.sort(key=lambda d: (d["time"], d["medication"].name))
-    return render(request, "meds/today.html", {"day": day, "doses": doses, "without_times": without_times})
+    context = {
+        "day": day,
+        "doses": doses,
+        "without_times": without_times,
+        "reminders_on": ReminderSettings.is_enabled(request.user),
+    }
+    return render(request, "meds/today.html", context)
 
 
 @login_required
@@ -117,8 +125,9 @@ def medication_add(request):
             return _render_add(request, form, duplicates=duplicates.prefetch_related("dose_times"))
         medication = form.save(commit=False)
         medication.user = request.user
-        medication.save()
-        form.save_dose_times(medication)
+        with transaction.atomic():
+            medication.save()
+            form.save_dose_times(medication)
         messages.success(request, f"Added {medication.name}.")
         return redirect("home")
     return _render_add(request, form)
@@ -166,8 +175,9 @@ def medication_edit(request, pk):
     original_name = medication.name  # form validation writes the posted values onto the instance
     form = MedicationForm(request.POST or None, instance=medication)
     if request.method == "POST" and form.is_valid():
-        form.save()
-        form.save_dose_times(medication)
+        with transaction.atomic():
+            form.save()
+            form.save_dose_times(medication)
         messages.success(request, f"Saved changes to {medication.name}.")
         return redirect("home")
     context = {"form": form, "time_fields": TIME_FIELDS, "medication": medication, "editing_name": original_name}
@@ -209,3 +219,35 @@ def medication_delete(request, pk):
         messages.success(request, f"Deleted {name}.")
         return redirect("home")
     return render(request, "meds/medication_confirm.html", {"medication": medication, "action": "delete"})
+
+
+@login_required
+def reminder_settings(request):
+    """Turn in-app reminders on or off and choose, per dose time, how early to be reminded."""
+    enabled = ReminderSettings.is_enabled(request.user)
+    # Only the user's own medications that are still being taken; stopped ones never remind.
+    dose_times = (
+        DoseTime.objects.filter(medication__in=request.user.medications.active())
+        .select_related("medication")
+        .order_by("time", "medication__name")
+    )
+    form = ReminderForm(request.POST or None, dose_times=dose_times, initial={"enabled": enabled})
+    if request.method == "POST" and form.is_valid():
+        with transaction.atomic():  # all or nothing
+            enabled = form.cleaned_data["enabled"]
+            ReminderSettings.objects.update_or_create(user=request.user, defaults={"enabled": enabled})
+            for dose_time in form.dose_times:
+                dose_time.remind_minutes_before = form.cleaned_data[form.field_name(dose_time)]
+            DoseTime.objects.bulk_update(form.dose_times, ["remind_minutes_before"])
+        state = "on" if enabled else "off"
+        messages.success(request, f"Saved. Reminders are {state}.")
+        return redirect("reminder_settings")
+    return render(request, "meds/reminders.html", {"form": form, "reminders_on": enabled})
+
+
+@login_required
+def reminders_due(request):
+    """JSON for the reminder pop-ups: the doses to remind about now. Polled by every page while it is open."""
+    return JsonResponse(
+        {"enabled": ReminderSettings.is_enabled(request.user), "reminders": due_reminders(request.user)}
+    )
