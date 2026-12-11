@@ -11,7 +11,7 @@ Staging: https://calm-light-staging.onrender.com · Production: https://calm-lig
 - **Health check:** `GET /healthz` runs `SELECT 1` and returns `{"status": "ok"}` (200), or 503 if the database does not answer, so Render can tell a running process from a working app.
 - **Files and PRs:** `.github/workflows/tests.yml`, `ruff.toml`, `build.sh`, `config/views.py` (`healthz`), `config/tests.py`. PR #3 (CI, healthz, Render), #19 (lint).
 - **See it working:** the *Checks* tab on any pull request shows **lint**, **test** and **e2e**; https://calm-light-production.onrender.com/healthz.
-- **Merge blocked on failure:** the repo is public and `main` is protected: every change needs a pull request, 1 approving review, and green **lint** and **test** checks. Admins cannot bypass it and force pushes are blocked.
+- **Merge blocked on failure:** the repo is public and `main` is protected: every change needs a pull request, 1 approving review, and green **lint**, **test** and **e2e** checks. Admins cannot bypass it and force pushes are blocked.
 
 ### 2. AI: structured LLM output that drives the app ("smart add")
 
@@ -32,7 +32,7 @@ Staging: https://calm-light-staging.onrender.com · Production: https://calm-lig
 
 ### 4. Quality: end-to-end browser tests (Playwright) in CI
 
-- **What:** 9 tests drive a real headless Chromium against Django's live test server and a real Postgres. They cover what the Django test client can't see: JavaScript, CSS layout, and the A/B page used the way the course bot uses it.
+- **What:** 10 tests drive a real headless Chromium against Django's live test server and a real Postgres. They cover what the Django test client can't see: JavaScript, CSS layout, and the A/B page used the way the course bot uses it.
   - **A/B page:** each test visitor is a new browser context (no cookies), like the bot. One impression per visitor (a reload or the redirect after a click doesn't add one), at most one click per visitor, a visitor's variant never changes, 20 new visitors get both variants, and `/stats` reports the variant that was clicked more as `preferred`.
   - **Today page:** marking a dose Taken, then Missed. On 375 px and 430 px phones the buttons are below the text and nothing is wider than the screen; on a laptop they are on the right. This is the bug from issue #47: the 430 px case fails on the old layout.
   - **Reminders (#27, PR #50):** the pop-up shows the medication name and dose, *Dismiss* is remembered on the next page, recording the dose removes it, there is no pop-up when reminders are off, and turning them on in settings makes it appear.
