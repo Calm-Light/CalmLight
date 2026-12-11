@@ -6,11 +6,13 @@ Built with Django + PostgreSQL for MGT 656.
 
 ## Status
 
-Sprint 2: sign up and log in with email; add, edit, stop, restart and delete medications, with current and
-past medications on the home page; "smart add" fills the medication form from pasted label text with AI
-(OpenRouter), with a per-user daily limit; friendly 404 and 500 pages; A/B test page; CI runs lint and tests.
+Sign up and log in with email; add, edit, stop, restart and delete medications; "smart add" fills the
+medication form from pasted label text with AI (OpenRouter), with a per-user daily limit; dose times and a
+Today checklist (mark each dose taken or missed); intake history with filters; a duplicate-medication warning;
+in-app reminders when a dose is due; friendly 404 and 500 pages; A/B test page. CI runs lint, tests and
+Playwright browser tests on every pull request.
 Staging: https://calm-light-staging.onrender.com · Production: https://calm-light-production.onrender.com
-Next (Sprint 3): today's dose checklist (mark taken or missed) and intake history.
+Course docs (technical items, testing strategy, sprint reports): `docs/mgt656/`.
 
 ## Layout
 
@@ -53,6 +55,9 @@ Open http://127.0.0.1:8000/login/ and log in as `member@example.com` or `admin@e
 
 Run the tests: `python manage.py test`
 
+Run the browser tests (Playwright): `pip install -r requirements-dev.txt`, `python -m playwright install chromium`,
+then `E2E=1 python manage.py test --tag=e2e`. Without Playwright they are skipped.
+
 Run the linter (same check as CI): `pip install ruff==0.15.7` once, then `ruff check .` (`ruff check . --fix` fixes import order and similar issues).
 
 ## Where to add things
@@ -60,7 +65,7 @@ Run the linter (same check as CI): `pip install ruff==0.15.7` once, then `ruff c
 | You are working on | Put it here | Already wired up |
 |---|---|---|
 | A/B test page | `abtest/views.py` (`page`, `stats`), `abtest/models.py`, `templates/abtest/page.html`, `abtest/tests.py` | Routes `/<hash>/` and `/<hash>/stats`; `settings.ABTEST_HASH`, `settings.TEAM_MEMBERS` |
-| Medication features | `meds/models.py`, `meds/views.py`, `meds/urls.py`, `templates/meds/` | `/` is the logged-in home page (`home` view) |
+| Medication features | `meds/models.py`, `meds/views.py`, `meds/urls.py`, `templates/meds/` | `/` is the logged-in home page (`home` view); reminders in `meds/reminders.py` |
 | AI features | `meds/ai.py` (smart add: `parse_label`) | `call_openrouter()` with timeout and `AIUnavailable` errors; `AIRequest` daily limit; tests mock it |
 | Demo data | a `seed(stdout)` function in your app, listed in `EXTRA_SEEDERS` in `accounts/management/commands/seed.py` | Grader accounts |
 | Pages | `{% extends "base.html" %}` and fill `{% block content %}` | Bootstrap 5, nav bar, log out button |
@@ -72,7 +77,8 @@ Run the linter (same check as CI): `pip install ruff==0.15.7` once, then `ruff c
 - Never commit `.env`, passwords or API keys.
 - Change the database only through migrations (`python manage.py makemigrations`).
 - Tests never call OpenRouter or any other outside service; mock them.
-- GitHub Actions runs `ruff check .` and `python manage.py test` (against Postgres) on every pull request.
+- GitHub Actions runs `ruff check .`, `python manage.py test` (against Postgres) and the browser tests on every pull request;
+  all three must pass before a merge.
 
 ## Deploy (Render + Neon)
 
