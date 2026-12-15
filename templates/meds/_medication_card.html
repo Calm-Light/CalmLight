@@ -1,0 +1,28 @@
+<article class="mt-card mt-med{% if past %} mt-med-past{% endif %}">
+  <div class="d-flex justify-content-between align-items-baseline gap-3">
+    <h3 class="h5 fw-semibold m-0 text-break">{{ med.name }}</h3>
+    <span class="fw-semibold tabular text-nowrap">{{ med.dose }}</span>
+  </div>
+  {% if med.discontinued_on %}<div><span class="badge text-bg-light">Stopped {{ med.discontinued_on|date:"M j, Y" }}</span></div>{% endif %}
+  <dl class="mt-facts">
+    <dt>Schedule</dt>
+    <dd>{{ med.get_times_per_day_display }}{% for t in med.dose_times.all %}{% if forloop.first %} at {% else %}, {% endif %}{{ t.time|time:"g:i A" }}{% endfor %}</dd>
+    <dt>How</dt>
+    <dd>{{ med.get_route_display }}{% if med.meal_timing != "none" %} · {{ med.get_meal_timing_display }}{% endif %}</dd>
+    <dt>Dates</dt>
+    <dd>From {{ med.start_date|date:"M j, Y" }}{% if med.end_date %} to {{ med.end_date|date:"M j, Y" }}{% endif %}</dd>
+  </dl>
+  <div class="mt-med-actions">
+    {% if past %}
+      <a class="btn btn-sm btn-quiet" href="{% url 'medication_edit' med.pk %}">Edit</a>
+      {% if med.discontinued_on %}
+      <form method="post" action="{% url 'medication_resume' med.pk %}">{% csrf_token %}
+        <button class="btn btn-sm btn-outline-secondary" type="submit">Restart</button>
+      </form>
+      {% endif %}
+    {% else %}
+      <a class="btn btn-sm btn-outline-secondary" href="{% url 'medication_edit' med.pk %}">Edit</a>
+      <a class="btn btn-sm btn-quiet" href="{% url 'medication_stop' med.pk %}">Stop taking</a>
+    {% endif %}
+  </div>
+</article>

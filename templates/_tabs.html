@@ -1,0 +1,5 @@
+{% with page=request.resolver_match.url_name %}
+<a href="{% url 'today' %}"{% if page == "today" or page == "reminder_settings" %} aria-current="page"{% endif %}>Today</a>
+<a href="{% url 'home' %}"{% if page == "home" or page|slice:":11" == "medication_" %} aria-current="page"{% endif %}>Medications</a>
+<a href="{% url 'history' %}"{% if page == "history" %} aria-current="page"{% endif %}>History</a>
+{% endwith %}

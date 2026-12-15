@@ -1,27 +1,44 @@
 {% extends "base.html" %}
 {% block title %}Today · MedTrack{% endblock %}
 {% block content %}
-<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-  <h1 class="h3 m-0">Today <span class="h5 text-body-secondary">{{ day|date:"l, M j" }}</span></h1>
-  <div class="d-flex gap-2">
-    <a class="btn btn-outline-secondary" href="{% url 'reminder_settings' %}">Reminders: {% if reminders_on %}on{% else %}off{% endif %}</a>
-    <a class="btn btn-outline-primary" href="{% url 'home' %}">My medications</a>
+<div class="mt-page-head">
+  <div>
+    <p class="mt-eyebrow">{{ day|date:"l, M j" }}</p>
+    <h1>Today</h1>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-outline-secondary" href="{% url 'reminder_settings' %}"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 9a6 6 0 1 1 12 0c0 5 2 6.5 2 6.5H4S6 14 6 9z M10 19a2 2 0 0 0 4 0" fill="none" stroke="#0E6B63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Reminders: {% if reminders_on %}on{% else %}off{% endif %}</a>
+    <a class="btn btn-primary" href="{% url 'medication_add' %}">Add medication</a>
   </div>
 </div>
+
+{% if doses %}
+<div class="mt-card mt-progress">
+  <span class="mt-progress-count"><strong class="tabular">{{ progress.recorded }}</strong> <span class="text-body-secondary">of {{ doses|length }} dose{{ doses|length|pluralize }} recorded</span></span>
+  <div class="mt-bar" role="progressbar" aria-label="Doses recorded today" aria-valuemin="0" aria-valuemax="{{ doses|length }}" aria-valuenow="{{ progress.recorded }}"><span style="width: {{ progress.percent }}%"></span></div>
+  <div class="mt-legend">
+    <span><span class="mt-dot" style="background: var(--mt-taken)"></span>{{ progress.taken }} taken</span>
+    <span><span class="mt-dot" style="background: var(--mt-missed)"></span>{{ progress.missed }} missed</span>
+    <span><span class="mt-dot" style="background: #CFCCC2"></span>{{ progress.left }} to go</span>
+  </div>
+</div>
+{% endif %}
 
 {% if doses %}
 <ol class="list-group mb-3">
   {% for dose in doses %}{% with med=dose.medication %}
   {# Phones: buttons always on their own line below. sm and up: always on the right. Never decided by text length. #}
-  <li class="list-group-item d-flex flex-column flex-sm-row gap-2 gap-sm-3 align-items-sm-start">
+  <li class="list-group-item d-flex flex-column flex-sm-row gap-2 gap-sm-3 align-items-sm-center{% if not dose.log %} mt-dose-open{% endif %}">
     <div class="d-flex gap-3 flex-grow-1" style="min-width: 0">
-      <span class="fw-semibold text-nowrap" style="min-width: 5.5rem">{{ dose.time|time:"g:i A" }}</span>
+      <span class="mt-dose-time text-nowrap">{{ dose.time|time:"g:i A" }}</span>
       <div class="flex-grow-1" style="min-width: 0">
         <div><span class="fw-semibold">{{ med.name }}</span> · {{ med.dose }}</div>
         <div class="small text-body-secondary">{{ med.get_route_display }}{% if med.meal_timing != "none" %} · {{ med.get_meal_timing_display }}{% endif %}</div>
         {% if dose.log %}
         <div class="small mt-1"><span class="badge {% if dose.log.status == 'taken' %}text-bg-success{% else %}text-bg-warning{% endif %}">{{ dose.log.get_status_display }}</span>
           <span class="text-body-secondary">recorded {{ dose.log.recorded_at|time:"g:i A" }}</span></div>
+        {% else %}
+        <div class="small text-body-secondary mt-1">Not recorded yet</div>
         {% endif %}
       </div>
     </div>
@@ -29,14 +46,14 @@
       <input type="hidden" name="medication" value="{{ med.pk }}">
       <input type="hidden" name="date" value="{{ day|date:'Y-m-d' }}">
       <input type="hidden" name="time" value="{{ dose.time|time:'H:i' }}">
-      <button class="btn btn-sm {% if dose.log.status == 'taken' %}btn-success{% else %}btn-outline-success{% endif %}" type="submit" name="status" value="taken" aria-pressed="{% if dose.log.status == 'taken' %}true{% else %}false{% endif %}">Taken</button>
-      <button class="btn btn-sm {% if dose.log.status == 'missed' %}btn-warning{% else %}btn-outline-warning{% endif %}" type="submit" name="status" value="missed" aria-pressed="{% if dose.log.status == 'missed' %}true{% else %}false{% endif %}">Missed</button>
+      <button class="btn {% if dose.log.status == 'taken' %}btn-success{% else %}btn-outline-success{% endif %}" type="submit" name="status" value="taken" aria-pressed="{% if dose.log.status == 'taken' %}true{% else %}false{% endif %}">Taken</button>
+      <button class="btn {% if dose.log.status == 'missed' %}btn-warning{% else %}btn-outline-warning{% endif %}" type="submit" name="status" value="missed" aria-pressed="{% if dose.log.status == 'missed' %}true{% else %}false{% endif %}">Missed</button>
     </form>
   </li>
   {% endwith %}{% endfor %}
 </ol>
 {% elif not without_times %}
-<div class="text-center text-body-secondary border rounded p-4 mb-3">
+<div class="mt-empty mb-3">
   <p class="mb-2">No medications are scheduled for today.</p>
   <a href="{% url 'medication_add' %}">Add a medication</a>
 </div>

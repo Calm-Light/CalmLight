@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% block title %}{% if action == "delete" %}Delete{% else %}Stop{% endif %} {{ medication.name }} · MedTrack{% endblock %}
 {% block content %}
-<div class="row justify-content-center"><div class="col-md-8 col-lg-6">
+<div class="mt-narrow"><div class="mt-card">
   {% if action == "delete" %}
-  <h1 class="h3 mb-3">Delete {{ medication.name }}?</h1>
+  <h1 class="h3 fw-bold mb-3">Delete {{ medication.name }}?</h1>
   <p>This removes {{ medication.name }} {{ medication.dose }} and its taken / missed records from MedTrack for good. Use this only if you added it by mistake.
     If you stopped taking it, choose <a href="{% url 'medication_stop' medication.pk %}">Stop taking</a> instead so it stays in your history.</p>
   <form method="post">{% csrf_token %}
@@ -13,7 +13,7 @@
     </div>
   </form>
   {% else %}
-  <h1 class="h3 mb-3">Stop taking {{ medication.name }}?</h1>
+  <h1 class="h3 fw-bold mb-3">Stop taking {{ medication.name }}?</h1>
   <p>{{ medication.name }} {{ medication.dose }} will move to Past medications, with today as the stop date. Its end date doesn't change, and you can restart it later.</p>
   <p class="small text-body-secondary">Talk to your doctor or pharmacist before you stop a medication.</p>
   <form method="post">{% csrf_token %}

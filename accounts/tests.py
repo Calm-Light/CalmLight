@@ -40,9 +40,39 @@ class AuthFlowTests(TestCase):
         self.assertRedirects(response, reverse("home"))
         self.assertTrue(get_user_model().objects.filter(username="newuser@example.com").exists())
 
-    def test_home_requires_login(self):
+    def test_home_shows_the_landing_page_when_logged_out(self):
         response = self.client.get(reverse("home"))
-        self.assertRedirects(response, f"{reverse('login')}?next={reverse('home')}")
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "meds/landing.html")
+        self.assertContains(response, "Know what you've taken today.")
+        self.assertContains(response, f'href="{reverse("signup")}"')
+        self.assertContains(response, f'href="{reverse("login")}"')
+        self.assertNotContains(response, "<button")  # nothing on the page posts anything
+
+    def test_home_shows_the_medication_list_when_logged_in(self):
+        get_user_model().objects.create_user("u", password="a-long-pass-987")
+        self.client.login(username="u", password="a-long-pass-987")
+        response = self.client.get(reverse("home"))
+        self.assertTemplateUsed(response, "meds/home.html")
+        self.assertTemplateNotUsed(response, "meds/landing.html")
+
+    def test_logged_out_pages_still_redirect_to_login(self):
+        for name in ["today", "history", "reminder_settings", "medication_add"]:
+            with self.subTest(name):
+                url = reverse(name)
+                self.assertRedirects(self.client.get(url), f"{reverse('login')}?next={url}")
+
+    def test_login_page_sends_a_logged_in_user_home(self):
+        get_user_model().objects.create_user("u", password="a-long-pass-987")
+        self.client.login(username="u", password="a-long-pass-987")
+        self.assertRedirects(self.client.get(reverse("login")), reverse("home"))
+
+    def test_login_with_next_returns_to_that_page(self):
+        get_user_model().objects.create_user("u", password="a-long-pass-987")
+        response = self.client.post(
+            reverse("login"), {"username": "u", "password": "a-long-pass-987", "next": reverse("history")}
+        )
+        self.assertRedirects(response, reverse("history"))
 
     def test_logout_is_post(self):
         get_user_model().objects.create_user("u", password="a-long-pass-987")

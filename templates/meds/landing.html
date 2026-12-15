@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}MedTrack · Know what you've taken today{% endblock %}
+{% block content %}
+<section class="mt-hero">
+  <div>
+    <span class="mt-kicker">Medication tracker</span>
+    <h1>Know what you've taken today.</h1>
+    <p class="mt-hero-lead">MedTrack keeps your medications, the times you take them, and a record of every dose in one place. Each day you get a short checklist: mark each dose as taken or missed.</p>
+    <div class="d-flex flex-wrap gap-2">
+      <a class="btn btn-primary" href="{% url 'signup' %}">Create an account</a>
+      <a class="btn btn-outline-secondary" href="{% url 'login' %}">Log in</a>
+    </div>
+    <p class="small text-body-secondary mt-3 mb-0">Free to use. You only need an email address.</p>
+  </div>
+
+  {# A picture of the Today page with example data. It is not a form: nothing here can be clicked. #}
+  <div class="mt-preview" aria-label="Example of the Today page" role="img">
+    <div class="mt-card mt-preview-card">
+      <div class="d-flex justify-content-between align-items-baseline mb-1">
+        <div>
+          <div class="small text-body-secondary">Example</div>
+          <div class="fw-bold fs-5">Today</div>
+        </div>
+        <div class="small"><strong class="tabular">3</strong> <span class="text-body-secondary">of 4 recorded</span></div>
+      </div>
+      <div class="mt-bar mb-2" style="flex: none"><span style="width: 75%"></span></div>
+      <div class="mt-preview-row"><span class="mt-dose-time">8:00 AM</span><span class="flex-grow-1"><strong>fluticasone</strong> · 2 puff(s)</span><span class="badge text-bg-success">Taken</span></div>
+      <div class="mt-preview-row"><span class="mt-dose-time">8:00 AM</span><span class="flex-grow-1"><strong>metformin</strong> · 500 mg</span><span class="badge text-bg-success">Taken</span></div>
+      <div class="mt-preview-row"><span class="mt-dose-time">9:00 AM</span><span class="flex-grow-1"><strong>lisinopril</strong> · 10 mg</span><span class="badge text-bg-warning">Missed</span></div>
+      <div class="mt-preview-row"><span class="mt-dose-time">7:00 PM</span><span class="flex-grow-1"><strong>metformin</strong> · 500 mg</span><span class="small text-body-secondary">Not yet</span></div>
+    </div>
+    <div class="mt-card mt-preview-reminder">
+      <div class="fw-semibold mb-1">Time for your medication</div>
+      <div class="border-top pt-1" style="border-color: var(--mt-line-inner) !important">metformin · 500 mg — 7:00 PM</div>
+    </div>
+  </div>
+</section>
+
+<section class="mt-section" aria-labelledby="features">
+  <h2 id="features">Built around your daily routine</h2>
+  <p class="mt-section-lead">Add a medication once, with the times you take it. MedTrack does the rest each day.</p>
+  <div class="mt-features">
+    <div class="mt-card mt-feature">
+      <div class="mt-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M5 12.5l4 4 10-10" fill="none" stroke="#0E6B63" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <h3>Today's checklist</h3>
+      <p>Every dose due today, earliest first. One tap marks it taken or missed, and you can correct it later.</p>
+    </div>
+    <div class="mt-card mt-feature">
+      <div class="mt-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M6 9a6 6 0 1 1 12 0c0 5 2 6.5 2 6.5H4S6 14 6 9z M10 19a2 2 0 0 0 4 0" fill="none" stroke="#0E6B63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <h3>Reminders</h3>
+      <p>While MedTrack is open, a reminder shows when a dose is due. It goes away once you record it.</p>
+    </div>
+    <div class="mt-card mt-feature">
+      <div class="mt-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10" fill="none" stroke="#0E6B63" stroke-width="1.8" stroke-linecap="round"/></svg></div>
+      <h3>History</h3>
+      <p>Every dose you recorded, newest first. Filter by medication or dates, for example before a doctor's visit.</p>
+    </div>
+    <div class="mt-card mt-feature">
+      <div class="mt-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6" fill="none" stroke="#0E6B63" stroke-width="1.8" stroke-linecap="round"/></svg></div>
+      <h3>Smart add</h3>
+      <p>Paste the text from a pharmacy label and AI fills in the form. You check every field before saving.</p>
+    </div>
+  </div>
+</section>
+
+<section class="mt-section" aria-labelledby="privacy">
+  <h2 id="privacy">Careful with your information</h2>
+  <p class="mt-section-lead">Medication lists are personal. MedTrack is built so that only you see yours.</p>
+  <div class="mt-privacy">
+    <div>
+      <h3>Only you see your medications</h3>
+      <p>Your list and your history are tied to your account. Other users can't open them.</p>
+    </div>
+    <div>
+      <h3>The AI sees only the label text</h3>
+      <p>Smart add sends only the text you paste, not your name, email, or medication list.</p>
+    </div>
+    <div>
+      <h3>A record, not advice</h3>
+      <p>MedTrack keeps track of what you enter. It does not give medical advice. Talk to your doctor or pharmacist about your medications.</p>
+    </div>
+  </div>
+</section>
+
+<section class="mt-cta" aria-labelledby="start">
+  <div>
+    <h2 id="start">Start with today's doses.</h2>
+    <p>Create an account, add your medications, and your checklist is ready.</p>
+  </div>
+  <a class="btn btn-light" href="{% url 'signup' %}">Create an account</a>
+</section>
+{% endblock %}
+
+{% block after_main %}
+<footer class="mt-footer">
+  <div class="container d-flex flex-wrap justify-content-between gap-2">
+    <span>MedTrack · a Yale MGT 656 team project by Calm Light</span>
+    <span>Not a medical device.</span>
+  </div>
+</footer>
+{% endblock %}
