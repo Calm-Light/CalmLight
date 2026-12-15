@@ -1,46 +1,29 @@
 {% extends "base.html" %}
 {% block title %}My medications · MedTrack{% endblock %}
 {% block content %}
-<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-  <h1 class="h3 m-0">My medications</h1>
+<div class="mt-page-head">
+  <div>
+    <h1>My medications</h1>
+    {% if medications or past_medications %}<p class="mt-page-sub">{{ medications|length }} current{% if past_medications %} · {{ past_medications|length }} past{% endif %}</p>{% endif %}
+  </div>
   <a class="btn btn-primary" href="{% url 'medication_add' %}">Add medication</a>
 </div>
 
 {% if medications %}
-<div class="list-group">
-  {% for med in medications %}
-  <div class="list-group-item">
-    {% include "meds/_medication_details.html" %}
-    <div class="d-flex gap-2 mt-2">
-      <a class="btn btn-sm btn-outline-primary" href="{% url 'medication_edit' med.pk %}">Edit</a>
-      <a class="btn btn-sm btn-outline-secondary" href="{% url 'medication_stop' med.pk %}">Stop taking</a>
-    </div>
-  </div>
-  {% endfor %}
+<div class="mt-med-grid">
+  {% for med in medications %}{% include "meds/_medication_card.html" with past=False %}{% endfor %}
 </div>
 {% else %}
-<div class="text-center text-body-secondary border rounded p-4">
+<div class="mt-empty">
   <p class="mb-2">{% if past_medications %}You aren't taking any medications right now.{% else %}You haven't added any medications yet.{% endif %}</p>
   <a href="{% url 'medication_add' %}">Add {% if past_medications %}a{% else %}your first{% endif %} medication</a>
 </div>
 {% endif %}
 
 {% if past_medications %}
-<h2 class="h5 mt-4 mb-2">Past medications</h2>
-<div class="list-group">
-  {% for med in past_medications %}
-  <div class="list-group-item text-body-secondary">
-    {% include "meds/_medication_details.html" %}
-    <div class="d-flex gap-2 mt-2">
-      <a class="btn btn-sm btn-outline-secondary" href="{% url 'medication_edit' med.pk %}">Edit</a>
-      {% if med.discontinued_on %}
-      <form method="post" action="{% url 'medication_resume' med.pk %}">{% csrf_token %}
-        <button class="btn btn-sm btn-outline-secondary" type="submit">Restart</button>
-      </form>
-      {% endif %}
-    </div>
-  </div>
-  {% endfor %}
+<h2 class="h5 fw-semibold mt-5 mb-3">Past medications</h2>
+<div class="mt-med-grid">
+  {% for med in past_medications %}{% include "meds/_medication_card.html" with past=True %}{% endfor %}
 </div>
 {% endif %}
 

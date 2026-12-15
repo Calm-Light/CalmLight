@@ -1,9 +1,14 @@
 {% extends "base.html" %}
 {% block title %}History · MedTrack{% endblock %}
 {% block content %}
-<h1 class="h3 mb-3">Medication history</h1>
+<div class="mt-page-head">
+  <div>
+    <h1>History</h1>
+    <p class="mt-page-sub">Every dose you marked as taken or missed, newest first.</p>
+  </div>
+</div>
 
-<form method="get" class="row g-2 align-items-end mb-3" novalidate>
+<form method="get" class="mt-card row g-2 align-items-end mx-0 mb-3 pb-0" style="padding: 20px 12px 4px" novalidate>
   <div class="col-12 col-md-4">{% with field=form.medication %}{% include "registration/_field.html" %}{% endwith %}</div>
   <div class="col-6 col-md-3">{% with field=form.date_from %}{% include "registration/_field.html" %}{% endwith %}</div>
   <div class="col-6 col-md-3">{% with field=form.date_to %}{% include "registration/_field.html" %}{% endwith %}</div>
@@ -14,7 +19,7 @@
 </form>
 
 {% if page.object_list %}
-<div class="table-responsive">
+<div class="mt-table-wrap table-responsive">
 <table class="table align-middle">
   <thead><tr><th scope="col">Date</th><th scope="col">Time</th><th scope="col">Medication</th><th scope="col">Dose</th><th scope="col">Status</th></tr></thead>
   <tbody>
@@ -38,7 +43,7 @@
 </nav>
 {% endif %}
 {% else %}
-<div class="text-center text-body-secondary border rounded p-4">
+<div class="mt-empty">
   <p class="mb-2">No recorded doses{% if form.is_bound %} match these filters{% endif %}.</p>
   <a href="{% url 'today' %}">Go to today's schedule</a>
 </div>

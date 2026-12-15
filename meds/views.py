@@ -10,13 +10,14 @@ from django.views.decorators.http import require_POST
 
 from meds import ai
 from meds.forms import TIME_FIELDS, DoseStatusForm, HistoryFilterForm, LabelTextForm, MedicationForm, ReminderForm
-from meds.models import AIRequest, DoseLog, DoseTime, Medication, ReminderSettings
+from meds.models import AIRequest, DoseLog, DoseStatus, DoseTime, Medication, ReminderSettings
 from meds.reminders import due_reminders
 
 
-@login_required
 def home(request):
-    """The user's own medication list."""
+    """Logged in: the user's own medication list. Logged out: the page that explains what MedTrack is."""
+    if not request.user.is_authenticated:
+        return render(request, "meds/landing.html")
     medications = request.user.medications
     context = {
         "medications": medications.active().prefetch_related("dose_times"),
@@ -38,9 +39,18 @@ def today(request):
             without_times.append(med)  # added before times existed; we don't guess them
         doses.extend({"time": t.time, "medication": med, "log": logs.get((med.pk, t.time))} for t in times)
     doses.sort(key=lambda d: (d["time"], d["medication"].name))
+    taken = sum(1 for d in doses if d["log"] and d["log"].status == DoseStatus.TAKEN)
+    missed = sum(1 for d in doses if d["log"] and d["log"].status == DoseStatus.MISSED)
     context = {
         "day": day,
         "doses": doses,
+        "progress": {
+            "taken": taken,
+            "missed": missed,
+            "recorded": taken + missed,
+            "left": len(doses) - taken - missed,
+            "percent": round(100 * (taken + missed) / len(doses)) if doses else 0,
+        },
         "without_times": without_times,
         "reminders_on": ReminderSettings.is_enabled(request.user),
     }

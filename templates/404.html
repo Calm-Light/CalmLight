@@ -2,8 +2,8 @@
 {% block title %}Page not found · MedTrack{% endblock %}
 {% block content %}
 <div class="text-center py-5">
-  <h1 class="h3">Page not found</h1>
+  <h1 class="h2 fw-bold">Page not found</h1>
   <p class="text-body-secondary">This page doesn't exist, or it belongs to another account.</p>
-  <a class="btn btn-primary" href="{% url 'home' %}">Go to My medications</a>
+  <a class="btn btn-primary" href="{% url 'home' %}">{% if user.is_authenticated %}Go to My medications{% else %}Go to the MedTrack home page{% endif %}</a>
 </div>
 {% endblock %}

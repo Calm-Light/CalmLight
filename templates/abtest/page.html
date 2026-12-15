@@ -1,9 +1,11 @@
 {% extends "base.html" %}
 {% block title %}A/B test · MedTrack{% endblock %}
 {% block content %}
-<h1 class="h3">Team</h1>
+<div class="mt-narrow mt-card">
+<h1 class="h3 fw-bold">Team</h1>
 <ul>{% for name in members %}<li>{{ name }}</li>{% endfor %}</ul>
 <form method="post" action="{% url 'abtest:page' %}">{% csrf_token %}
   <button id="abtest" type="submit" class="btn btn-primary">{{ variant }}</button>
 </form>
+</div>
 {% endblock %}
