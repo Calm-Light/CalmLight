@@ -9,7 +9,8 @@ Built with Django + PostgreSQL for MGT 656.
 Sign up and log in with email; add, edit, stop, restart and delete medications; "smart add" fills the
 medication form from pasted label text with AI (OpenRouter), with a per-user daily limit; dose times and a
 Today checklist (mark each dose taken or missed); intake history with filters; a duplicate-medication warning;
-in-app reminders when a dose is due; friendly 404 and 500 pages; A/B test page. CI runs lint, tests and
+in-app reminders when a dose is due; a home page that explains MedTrack to logged-out visitors; friendly 404
+and 500 pages; A/B test page. CI runs lint, tests and
 Playwright browser tests on every pull request.
 Staging: https://calm-light-staging.onrender.com · Production: https://calm-light-production.onrender.com
 Course docs (technical items, testing strategy, sprint reports): `docs/mgt656/`.
@@ -65,10 +66,10 @@ Run the linter (same check as CI): `pip install ruff==0.15.7` once, then `ruff c
 | You are working on | Put it here | Already wired up |
 |---|---|---|
 | A/B test page | `abtest/views.py` (`page`, `stats`), `abtest/models.py`, `templates/abtest/page.html`, `abtest/tests.py` | Routes `/<hash>/` and `/<hash>/stats`; `settings.ABTEST_HASH`, `settings.TEAM_MEMBERS` |
-| Medication features | `meds/models.py`, `meds/views.py`, `meds/urls.py`, `templates/meds/` | `/` is the logged-in home page (`home` view); reminders in `meds/reminders.py` |
+| Medication features | `meds/models.py`, `meds/views.py`, `meds/urls.py`, `templates/meds/` | `/` (`home` view) shows the medication list when logged in and `landing.html` when logged out; reminders in `meds/reminders.py` |
 | AI features | `meds/ai.py` (smart add: `parse_label`) | `call_openrouter()` with timeout and `AIUnavailable` errors; `AIRequest` daily limit; tests mock it |
 | Demo data | a `seed(stdout)` function in your app, listed in `EXTRA_SEEDERS` in `accounts/management/commands/seed.py` | Grader accounts |
-| Pages | `{% extends "base.html" %}` and fill `{% block content %}` | Bootstrap 5, nav bar, log out button |
+| Pages | `{% extends "base.html" %}` and fill `{% block content %}` | Bootstrap 5 plus our styles in `static/css/app.css`; nav bar, log out button |
 | Settings / secrets | environment variables; add new names to `.env.example` | `config/settings.py` |
 
 ## Rules
